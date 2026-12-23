@@ -459,7 +459,7 @@ _zsuggestion_test_native() {{
 }}
 compdef _zsuggestion_test_native zsuggestion-native-fixture
 _zsuggestion_test_slow() {{
-  sleep 0.8
+  sleep 1.2
   compadd slow-value
 }}
 compdef _zsuggestion_test_slow zsuggestion-slow-fixture
@@ -893,6 +893,39 @@ fn history_is_a_separate_list() {
     session.wait_for_pane_contains("= slow-value");
     let regular = session.capture_pane(false);
     assert!(!regular.contains("↺"), "{regular}");
+
+    session.clear_line();
+}
+
+#[test]
+fn history_that_arrives_late_is_not_withheld() {
+    let session = ZleSession::new();
+    session.record_command(
+        "zsuggestion-slow-fixture slow-history",
+        session.temporary.path(),
+        0,
+        "late-history-test",
+    );
+
+    // Answer only after the point where history stops waiting for slow native
+    // completion, as happens on a busy machine.
+    let wrapper = session.temporary.path().join("bin/zsuggestion");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = complete ] && sleep 0.6\nexec {} \"$@\"\n",
+            shell_quote(session.binary.to_str().unwrap())
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    session.send_keys_literal("rehash");
+    session.send_keys("Enter");
+    session.wait_for_zle();
+
+    session.send_keys_literal("zsuggestion-slow-fixture slow");
+    session.wait_for_pane_contains("↺ zsuggestion-slow-fixture slow-history");
+    session.wait_for_pane_contains("= slow-value");
 
     session.clear_line();
 }

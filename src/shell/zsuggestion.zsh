@@ -1628,9 +1628,10 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       if (( _ZSUGGESTION_NATIVE_REQUEST_TICKS > 50 )); then
         _zsuggestion_native_cancel
         _zsuggestion_menu_publish
-      elif (( _ZSUGGESTION_NATIVE_REQUEST_TICKS == 10 && ! _ZSUGGESTION_MENU_ACTIVE &&
+      elif (( _ZSUGGESTION_NATIVE_REQUEST_TICKS >= 10 && ! _ZSUGGESTION_MENU_ACTIVE &&
               ${#_ZSUGGESTION_DAEMON_ACCEPTS} )); then
-        # Slow native completion: stop holding history back.
+        # Slow native completion: stop holding history back, also when it only
+        # arrives after this point.
         _zsuggestion_menu_publish
       fi
     fi

@@ -44,6 +44,8 @@ headings that have no entries for a release.
 - `Enter`, `Tab`, and `Ctrl-Space` no longer accept a search result left over
   from an earlier query while new results are still loading; the key beeps
   instead.
+- History no longer stays hidden until slow Zsh completion finishes when the
+  history lookup itself takes longer than about 300 ms.
 - Subcommands, flags, and values from Zsh completion (for example branches and
   `--create` after `git switch `) are listed above directories and files again
   instead of below them.
