@@ -30,6 +30,9 @@ headings that have no entries for a release.
   entries match, `Down` past the last suggestion opens them, and each is shown
   as a whole command. History opens by itself only when nothing else matches,
   and no longer flashes up before flags and subcommands arrive.
+- `Space Space` opens fuzzy search only on an empty command line. Inside a
+  command, or while indenting a continuation line, two spaces are now ordinary
+  text, so `Enter` runs what you typed instead of a search result.
 
 ### Fixed
 

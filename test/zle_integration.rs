@@ -1288,7 +1288,6 @@ fn fuzzy_mode_ghost_and_escape() {
     let fuzzy_fields = session.read_state_fields();
     assert_eq!(fuzzy_fields[3], "fzht");
     assert_eq!(fuzzy_fields[7], "1");
-    assert_eq!(fuzzy_fields[8], "");
     assert_eq!(fuzzy_fields[9], "fzht");
     assert_eq!(
         fuzzy_fields[15],
@@ -1310,7 +1309,6 @@ fn fuzzy_mode_ghost_and_escape() {
     session.dump_state();
     let scrolled_fields = session.read_state_fields();
     assert_ne!(scrolled_fields[6], fuzzy_fields[6]);
-    assert_eq!(scrolled_fields[8], "");
     assert_eq!(
         scrolled_fields[15],
         format!("  → {}", scrolled_fields[6]),
@@ -1326,7 +1324,6 @@ fn fuzzy_mode_ghost_and_escape() {
         "fuzzy escape state: {escaped_fields:?}"
     );
     assert_eq!(escaped_fields[7], "0");
-    assert_eq!(escaped_fields[8], "");
     assert_eq!(escaped_fields[9], "");
 
     // Re-enter fuzzy and accept with Tab.
@@ -1366,28 +1363,25 @@ fn fuzzy_mode_ghost_and_escape() {
     );
     session.wait_for_zle();
 
-    // Interrupted fuzzy queries restore base.
-    session.send_keys_literal("echo first  stale");
+    // An interrupted search leaves nothing behind for the next one.
+    session.send_keys_literal("  stale");
     session.dump_state();
     let first_fields = session.read_state_fields();
     assert_eq!(first_fields[7], "1");
-    assert_eq!(first_fields[8], "echo first");
     assert_eq!(first_fields[9], "stale");
     session.send_keys("C-c");
     session.wait_for_zle();
 
-    session.send_keys_literal("echo second  fresh");
+    session.send_keys_literal("  fresh");
     session.dump_state();
     let second_fields = session.read_state_fields();
     assert_eq!(second_fields[7], "1");
-    assert_eq!(second_fields[8], "echo second");
     assert_eq!(second_fields[9], "fresh");
     fs::write(&session.escape_request, "").unwrap();
     session.dump_state();
     let escaped_fields = session.read_state_fields();
-    assert_eq!(escaped_fields[3], "echo second");
+    assert_eq!(escaped_fields[3], "");
     assert_eq!(escaped_fields[7], "0");
-    assert_eq!(escaped_fields[8], "");
     assert_eq!(escaped_fields[9], "");
 
     session.send_keys("C-c");
@@ -1437,7 +1431,6 @@ fn history_search_ctrl_r() {
     let fields = session.read_state_fields();
     assert_eq!(fields[3], "ctrl-r");
     assert_eq!(fields[7], "1", "Ctrl-R did not enter search: {fields:?}");
-    assert_eq!(fields[8], "");
     assert_eq!(fields[9], "ctrl-r");
     assert!(fields[1].parse::<usize>().unwrap() >= 2, "{fields:?}");
     assert!(
@@ -1534,6 +1527,47 @@ fn paste_into_search_extends_the_query() {
         session.send_keys("C-c");
         session.wait_for_zle();
     }
+}
+
+#[test]
+fn double_space_inside_a_command_is_literal() {
+    let session = ZleSession::new();
+    let decoy = session.temporary.path().join("double-space-decoy");
+    let output = session.temporary.path().join("double-space-output");
+    session.record_command(
+        &format!("{} # tail", marker_command(&decoy)),
+        session.temporary.path(),
+        0,
+        "double-space-test",
+    );
+
+    // Both unquoted and quoted; "tail" matches the recorded decoy.
+    let typed = format!(
+        "print -r --  'one  tail' > {}",
+        shell_quote(output.to_str().unwrap())
+    );
+    session.send_keys_literal(&typed);
+    thread::sleep(Duration::from_millis(500));
+    session.dump_state();
+    let fields = session.read_state_fields();
+    assert_eq!(fields[7], "0", "a double space opened search: {fields:?}");
+    assert_eq!(fields[3], typed);
+    session.send_keys("Enter");
+    session.wait_for_zle();
+    assert_eq!(fs::read_to_string(&output).unwrap(), "one  tail\n");
+    assert!(!decoy.exists(), "Enter ran a command that was not typed");
+
+    // Indenting a continuation line does not open search either.
+    session.send_keys_literal("for item in 1; do");
+    session.send_keys("Enter");
+    session.wait_for_zle();
+    session.send_keys_literal("  ");
+    session.dump_state();
+    let fields = session.read_state_fields();
+    assert_eq!(fields[7], "0", "indentation opened search: {fields:?}");
+    assert_eq!(fields[3], "  ");
+    session.send_keys("C-c");
+    session.wait_for_zle();
 }
 
 #[test]

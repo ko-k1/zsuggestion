@@ -35,7 +35,6 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   typeset -g _ZSUGGESTION_IN_NATIVE_COMPLETION=0
   typeset -g _ZSUGGESTION_IN_BRACKETED_PASTE=0
   typeset -g _ZSUGGESTION_FUZZY_ACTIVE=0
-  typeset -g _ZSUGGESTION_FUZZY_BASE=""
   typeset -g _ZSUGGESTION_FUZZY_QUERY=""
   typeset -g _ZSUGGESTION_FUZZY_KEYTIMEOUT=-1
   typeset -g _ZSUGGESTION_FUZZY_PREVIOUS_KEYMAP=""
@@ -259,7 +258,6 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       zle -K "$_ZSUGGESTION_FUZZY_PREVIOUS_KEYMAP" 2>/dev/null
     fi
     _ZSUGGESTION_FUZZY_ACTIVE=0
-    _ZSUGGESTION_FUZZY_BASE=""
     _ZSUGGESTION_FUZZY_QUERY=""
     _ZSUGGESTION_FUZZY_KEYTIMEOUT=-1
     _ZSUGGESTION_FUZZY_PREVIOUS_KEYMAP=""
@@ -304,8 +302,8 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     fi
   }
 
-  # Usage: _zsuggestion_fuzzy_start SCOPE BASE QUERY. The line becomes
-  # BASE followed by the editable QUERY; Escape restores the current line.
+  # Usage: _zsuggestion_fuzzy_start SCOPE QUERY. The line becomes the editable
+  # QUERY; Escape restores the current line.
   _zsuggestion_fuzzy_start() {
     _ZSUGGESTION_FUZZY_ORIGINAL="$BUFFER"
     _ZSUGGESTION_FUZZY_ORIGINAL_CURSOR=$CURSOR
@@ -315,15 +313,14 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     _ZSUGGESTION_FUZZY_ACTIVE=1
     zle -K zsuggestion-fuzzy
     _ZSUGGESTION_FUZZY_SCOPE="$1"
-    _ZSUGGESTION_FUZZY_BASE="$2"
-    _ZSUGGESTION_FUZZY_QUERY="$3"
+    _ZSUGGESTION_FUZZY_QUERY="$2"
     _ZSUGGESTION_MENU_INDEX=1
     _ZSUGGESTION_MENU_START=1
     _zsuggestion_fuzzy_refresh
   }
 
   _zsuggestion_fuzzy_refresh() {
-    BUFFER="${_ZSUGGESTION_FUZZY_BASE}${_ZSUGGESTION_FUZZY_QUERY}"
+    BUFFER="$_ZSUGGESTION_FUZZY_QUERY"
     CURSOR=${#BUFFER}
     _ZSUGGESTION_MENU_BUFFER="$BUFFER"
     _zsuggestion_menu_schedule
@@ -494,8 +491,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     POSTDISPLAY="$ghost"
     local buffer_end=${#input}
     if (( _ZSUGGESTION_FUZZY_ACTIVE && ${#_ZSUGGESTION_FUZZY_QUERY} )); then
-      local query_start=${#_ZSUGGESTION_FUZZY_BASE}
-      region_highlight+=("$query_start $buffer_end fg=__ZSUGGESTION_UI_ACCENT__,bold memo=zsuggestion")
+      region_highlight+=("0 $buffer_end fg=__ZSUGGESTION_UI_ACCENT__,bold memo=zsuggestion")
     fi
     if [[ -n "$ghost" ]]; then
       region_highlight+=("$buffer_end $(( buffer_end + ${#ghost} )) fg=__ZSUGGESTION_UI_GHOST__ memo=zsuggestion")
@@ -559,8 +555,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       region_highlight=( "${(@)region_highlight:#*memo=zsuggestion*}" )
       POSTDISPLAY=""
       if (( _ZSUGGESTION_FUZZY_ACTIVE && ${#_ZSUGGESTION_FUZZY_QUERY} )); then
-        local query_start=${#_ZSUGGESTION_FUZZY_BASE}
-        region_highlight+=("$query_start ${#input} fg=__ZSUGGESTION_UI_ACCENT__,bold memo=zsuggestion")
+        region_highlight+=("0 ${#input} fg=__ZSUGGESTION_UI_ACCENT__,bold memo=zsuggestion")
       fi
       # Keep Ctrl-R search visible while nothing matches.
       if (( _ZSUGGESTION_FUZZY_ACTIVE )) && [[ "$_ZSUGGESTION_FUZZY_SCOPE" == history ]]; then
@@ -1695,7 +1690,6 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   _zsuggestion_menu_line_init() {
     _zsuggestion_measure_prompt
     _ZSUGGESTION_FUZZY_ACTIVE=0
-    _ZSUGGESTION_FUZZY_BASE=""
     _ZSUGGESTION_FUZZY_QUERY=""
     POSTDISPLAY=""
     _ZSUGGESTION_MENU_BUFFER="$BUFFER"
@@ -1762,9 +1756,11 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       _zsuggestion_fuzzy_refresh
       return
     fi
-    if [[ "$LBUFFER" == *" " ]] && (( CURSOR == ${#BUFFER} )); then
-      LBUFFER="${LBUFFER% }"
-      _zsuggestion_fuzzy_start all "$BUFFER" ""
+    # Only at the start of a new command: inside one, or while indenting a
+    # continuation line, a double space is ordinary text.
+    if [[ "$CONTEXT" == start && "$BUFFER" == " " ]] && (( CURSOR == 1 )); then
+      BUFFER=""
+      _zsuggestion_fuzzy_start all ""
       return
     fi
     zle _zsuggestion-native-space
@@ -1815,7 +1811,6 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     _zsuggestion_menu_clear 1
     POSTDISPLAY=""
     _ZSUGGESTION_FUZZY_ACTIVE=0
-    _ZSUGGESTION_FUZZY_BASE=""
     _ZSUGGESTION_FUZZY_QUERY=""
     _ZSUGGESTION_MENU_REQUEST_BUFFER=""
     zle _zsuggestion-native-interrupt
@@ -1890,7 +1885,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     fi
     _zsuggestion_menu_clear 1
     POSTDISPLAY=""
-    _zsuggestion_fuzzy_start history "" "$BUFFER"
+    _zsuggestion_fuzzy_start history "$BUFFER"
   }
 
   _zsuggestion_fuzzy_execute() {

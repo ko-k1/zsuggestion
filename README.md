@@ -40,7 +40,7 @@ As you type, a menu appears and highlights the best suggestion:
 | `Ctrl-Space` | Accept the highlighted candidate |
 | `Right / End / Ctrl-F / Ctrl-E` | Take the ghost preview text |
 | `Escape` | Dismiss the menu without changing your command |
-| `Space Space` | Enter fuzzy search over history and commands |
+| `Space Space` | On an empty line, enter fuzzy search over history and commands |
 | `Ctrl-R` | Search your history in the same menu; press again to move down |
 | `Enter` | Run your command as usual |
 
