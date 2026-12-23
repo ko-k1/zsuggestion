@@ -216,10 +216,19 @@ impl ZleSession {
             sync_file,
             escape_request,
         };
-        // Hand every test an empty command line.
-        session.send_keys("C-c");
-        session.wait_for_zle();
-        session
+        // Hand every test an empty command line. A Ctrl-C that lands while a
+        // suggestion is being drawn can be lost, so check that it took effect.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            session.send_keys("C-c");
+            session.wait_for_zle();
+            session.dump_state();
+            let fields = session.read_state_fields();
+            if fields[3].is_empty() {
+                return session;
+            }
+            assert!(Instant::now() < deadline, "line not empty: {fields:?}");
+        }
     }
 
     fn send_keys(&self, keys: &str) {
