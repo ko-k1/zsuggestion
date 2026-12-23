@@ -476,7 +476,9 @@ _zsuggestion_test_ssh() {{
 }}
 compdef _zsuggestion_test_ssh ssh
 _zsuggestion_test_long() {{
-  compadd visible-first-option visible-second-option
+  compadd visible-first-option visible-second-option \
+    wide-option-name-that-does-not-fit-in-the-popup-first \
+    wide-option-name-that-does-not-fit-in-the-popup-second
 }}
 compdef _zsuggestion_test_long zsuggestion-command-with-a-very-long-name
 alias ls=eza
@@ -893,24 +895,55 @@ fn history_is_a_separate_list() {
 #[test]
 fn long_command_rows_preserve_suffixes() {
     let session = ZleSession::new();
-
-    session.send_keys_literal("zsuggestion-command-with-a-very-long-name v");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut long_candidate_capture = String::new();
-    while Instant::now() < deadline {
-        long_candidate_capture = session.capture_pane(false);
-        if long_candidate_capture.contains("… isible-first-option")
-            && long_candidate_capture.contains("… isible-second-option")
-        {
-            break;
+    let command = "zsuggestion-command-with-a-very-long-name";
+    // Rows are drawn below the edited line, which holds the full text.
+    let wait_for_rows = |expected: [&str; 2]| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let capture = session.capture_pane(false);
+            let rows: Vec<&str> = capture
+                .lines()
+                .filter(|line| line.contains(" Value "))
+                .collect();
+            // Rows of a cancelled line stay on screen above the current ones.
+            let current = &rows[rows.len().saturating_sub(2)..];
+            if current.len() == 2
+                && current
+                    .iter()
+                    .zip(expected)
+                    .all(|(row, text)| row.contains(text))
+            {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "rows did not show {expected:?}:\n{capture}"
+            );
+            thread::sleep(Duration::from_millis(50));
         }
-        thread::sleep(Duration::from_millis(50));
-    }
-    assert!(
-        long_candidate_capture.contains("… isible-first-option")
-            && long_candidate_capture.contains("… isible-second-option"),
-        "long completion rows did not preserve their distinguishing suffixes:\n{long_candidate_capture}"
-    );
+    };
+
+    // A long command does not shorten its rows: they show the edited word.
+    session.send_keys_literal(&format!("{command} v"));
+    wait_for_rows([" = visible-first-option ", " = visible-second-option "]);
+
+    session.send_keys("C-c");
+    session.wait_for_zle();
+
+    // A word wider than the popup keeps its end, which tells the rows apart.
+    session.send_keys_literal(&format!("{command} w"));
+    wait_for_rows([
+        "-does-not-fit-in-the-popup-first ",
+        "-does-not-fit-in-the-popup-second ",
+    ]);
+    assert_eq!(session.capture_pane(false).matches(" = …").count(), 2);
+
+    // Once the typed part covers the difference, only the rest is shown.
+    session.send_keys_literal("ide-option-name-that-does-not");
+    wait_for_rows([
+        " = … -fit-in-the-popup-first ",
+        " = … -fit-in-the-popup-second ",
+    ]);
 
     session.send_keys("C-c");
     session.wait_for_zle();
@@ -966,7 +999,7 @@ fn native_completion_tab_fill_and_ssh_scp() {
     session.send_keys_literal("t");
     let retained_capture = session.capture_pane(false);
     assert!(
-        retained_capture.contains("Native")
+        retained_capture.contains("Zsh completion")
             && retained_capture.contains("zsuggestion-native-fixture native/path/file"),
         "matching candidates flashed off while the next request was pending:\n{retained_capture}"
     );
@@ -977,15 +1010,13 @@ fn native_completion_tab_fill_and_ssh_scp() {
     session.send_keys("BTab");
     session.dump_state();
     let shifted_state = session.read_state_fields();
-    assert!(
-        shifted_state
-            .iter()
-            .any(|s| s == "|2|zsuggestion-native-fixture native/second/file"),
+    assert_eq!(
+        shifted_state[5..7],
+        ["2", "zsuggestion-native-fixture native/second/file"],
         "Shift-Tab did not select the next candidate: {shifted_state:?}"
     );
-    let shifted_fields: Vec<_> = shifted_state;
     assert_eq!(
-        shifted_fields[15], "ive/second/file",
+        shifted_state[15], "ive/second/file",
         "selected candidate was not reflected in ghost text"
     );
 
@@ -993,10 +1024,12 @@ fn native_completion_tab_fill_and_ssh_scp() {
     session.send_keys_literal("i");
     session.dump_state();
     let typed_state = session.read_state_fields();
-    assert!(
-        typed_state
-            .iter()
-            .any(|s| s == "|zsuggestion-native-fixture nati|zsuggestion-native-fixture nati|"),
+    assert_eq!(
+        typed_state[2..4],
+        [
+            "zsuggestion-native-fixture nati",
+            "zsuggestion-native-fixture nati"
+        ],
         "ordinary typing did not update the buffer after selection: {typed_state:?}"
     );
 
@@ -1136,8 +1169,9 @@ fn filesystem_unique_candidate_and_exact_path() {
     );
     session.dump_state();
     let scp_before_tab = session.read_state_fields();
-    assert!(
-        scp_before_tab.contains(&format!("|{scp_path_prefix}|{scp_path_prefix}|")),
+    assert_eq!(
+        scp_before_tab[2..4],
+        [scp_path_prefix.as_str(), scp_path_prefix.as_str()],
         "zsuggestion did not retain the scp path prefix: {scp_before_tab:?}"
     );
 
@@ -1622,6 +1656,13 @@ fn command_and_file_previews() {
 
     session.send_keys("C-c");
     session.wait_for_zle();
+
+    session.record_command(
+        "echo fuzzy-history-target",
+        session.temporary.path(),
+        0,
+        "preview-test",
+    );
 
     // Wide terminal: command preview for `ls`.
     session.resize_pane(140, 40);
