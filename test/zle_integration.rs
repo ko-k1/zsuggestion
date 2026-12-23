@@ -225,20 +225,17 @@ impl ZleSession {
         session
     }
 
-    /// Cancels the edited line. A Ctrl-C that lands while suggestions are being
-    /// drawn is occasionally lost, so press it until the line is empty.
+    /// Cancels the edited line with a single Ctrl-C.
     fn clear_line(&self) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            self.send_keys("C-c");
-            self.wait_for_zle();
-            self.dump_state();
-            let fields = self.read_state_fields();
-            if fields[3].is_empty() {
-                return;
-            }
-            assert!(Instant::now() < deadline, "line not empty: {fields:?}");
-        }
+        self.send_keys("C-c");
+        self.wait_for_zle();
+        self.dump_state();
+        let fields = self.read_state_fields();
+        assert!(
+            fields[3].is_empty(),
+            "Ctrl-C kept the line: {fields:?}\n{}",
+            self.capture_pane(false)
+        );
     }
 
     fn send_keys(&self, keys: &str) {
@@ -1543,6 +1540,125 @@ fn history_search_ctrl_r() {
 }
 
 /// A command that leaves `marker` behind, so a test can tell whether it ran.
+#[test]
+fn ctrl_c_clears_the_line_while_suggestions_load() {
+    let session = ZleSession::new();
+    let held = session.temporary.path().join("held");
+    let prompts = session.temporary.path().join("prompts");
+    let hold = session.temporary.path().join("hold.zsh");
+    // Keeps the function named by the argument busy, the first time it runs for
+    // `ls zz`, so that Ctrl-C reliably arrives while it is running.
+    fs::write(
+        &hold,
+        format!(
+            r#"zmodload zsh/datetime
+typeset -gA _test_held
+_test_hold() {{
+  [[ "$_ZSUGGESTION_MENU_REQUEST_BUFFER" == "ls zz" ]] || return 0
+  (( ! ${{+_test_held[$1]}} )) || return 0
+  _test_held[$1]=1
+  local -F end=$(( EPOCHREALTIME + 2 ))
+  print -r -- "$1" > {held}
+  while (( EPOCHREALTIME < end )); do :; done
+}}
+_test_prompt() {{ print -r -- prompt >> {prompts} }}
+typeset -gU precmd_functions
+precmd_functions+=(_test_prompt)
+functions[$1]="_test_hold $1; ${{functions[$1]}}"
+"#,
+            held = shell_quote(held.to_str().unwrap()),
+            prompts = shell_quote(prompts.to_str().unwrap()),
+        ),
+    )
+    .unwrap();
+    let wait_until = |reached: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !reached() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        reached()
+    };
+    let prompt_count = || fs::read_to_string(&prompts).map_or(0, |text| text.lines().count());
+
+    for function in [
+        "_zsuggestion_menu_tick",
+        "_zsuggestion_menu_request_ready",
+        "_zsuggestion_native_capture_start",
+        "_zsuggestion_native_request_ready",
+    ] {
+        let before_setup = prompt_count();
+        session.send_keys_literal(&format!(
+            "source {} {function}",
+            shell_quote(hold.to_str().unwrap())
+        ));
+        session.send_keys("Enter");
+        assert!(wait_until(&|| prompt_count() > before_setup));
+        session.wait_for_zle();
+
+        session.send_keys_literal("ls zz");
+        assert!(
+            wait_until(&|| fs::read_to_string(&held).is_ok_and(|name| name.trim() == function)),
+            "{function} did not run:\n{}",
+            session.capture_pane(false)
+        );
+        let before = prompt_count();
+        session.send_keys("C-c");
+        // Do not press anything else meanwhile: another key would also wake ZLE.
+        assert!(
+            wait_until(&|| prompt_count() > before),
+            "Ctrl-C during {function} did not cancel the line:\n{}",
+            session.capture_pane(false)
+        );
+
+        session.send_keys_literal("x");
+        session.dump_state();
+        assert_eq!(session.read_state_fields()[3], "x", "after {function}");
+        session.clear_line();
+    }
+}
+
+#[test]
+fn cancelled_text_does_not_return_on_the_next_line() {
+    let session = ZleSession::new();
+    let asked = session.temporary.path().join("asked");
+    // The reply for the cancelled line arrives while the next line waits for a
+    // slow terminal to report its cursor position.
+    let wrapper = session.temporary.path().join("bin/zsuggestion");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = complete ] && {{ : > {}; sleep 0.4; }}\nexec {} \"$@\"\n",
+            shell_quote(asked.to_str().unwrap()),
+            shell_quote(session.binary.to_str().unwrap())
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    session.send_keys_literal(
+        "rehash; functions[_zsuggestion_measure_prompt]='local key; read -rs -k 1 -t 1.5 key'",
+    );
+    session.send_keys("Enter");
+    session.wait_for_zle();
+
+    let _ = fs::remove_file(&asked);
+    session.send_keys_literal("zsu");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !asked.exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(asked.exists(), "no suggestions were requested");
+    session.send_keys("C-c");
+    thread::sleep(Duration::from_secs(2));
+
+    session.dump_state();
+    let fields = session.read_state_fields();
+    assert!(
+        fields[3].is_empty() && fields[0] == "0",
+        "the cancelled line came back: {fields:?}\n{}",
+        session.capture_pane(false)
+    );
+}
+
 fn marker_command(marker: &Path) -> String {
     format!(
         "print -r -- ran > {}",

@@ -928,6 +928,26 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     }
   }
 
+  # Ctrl-C usually means "stop completing" to a completion widget, so ZLE
+  # forgets it when one ends. This one runs unasked in the background, where
+  # Ctrl-C is meant for the command line, so detect it and raise it again: the
+  # widget reports an interrupt of its own code, and one that hits ZLE's code
+  # around it still breaks the loop. A trap would be simpler, but zsh can crash
+  # when one runs during completion.
+  _zsuggestion_native_capture() {
+    local interrupted=1 _zsuggestion_capture_interrupted=0
+    _ZSUGGESTION_IN_NATIVE_COMPLETION=1
+    {
+      repeat 1; do
+        zle zsuggestion-native-capture
+        interrupted=$_zsuggestion_capture_interrupted
+      done
+    } always {
+      _ZSUGGESTION_IN_NATIVE_COMPLETION=0
+      (( interrupted )) && TRY_BLOCK_INTERRUPT=1
+    }
+  }
+
   _zsuggestion_menu_refresh() {
     local previous_buffer="$_ZSUGGESTION_MENU_BUFFER" delta="" accept
     local index REPLY history_selection
@@ -1330,6 +1350,14 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   }
 
   _zsuggestion_native_capture_widget() {
+    {
+      _zsuggestion_native_capture_start
+    } always {
+      (( TRY_BLOCK_INTERRUPT )) && _zsuggestion_capture_interrupted=1
+    }
+  }
+
+  _zsuggestion_native_capture_start() {
     local fd
     exec {fd}< <(
       local __zsuggestion_original_lbuffer="$LBUFFER" __zsuggestion_original_current=$CURRENT
@@ -1540,6 +1568,11 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     region_highlight=( "${rendered_highlights[@]}" )
   }
 
+  # Besides driving the handlers, the ticker keeps Ctrl-C working. When it
+  # arrives while a handler runs, or right next to one, ZLE records it but acts
+  # on it only at the next key, unless a signal ends its wait for input. SIGCHLD
+  # does that and is otherwise harmless. The ticker therefore has to outlive
+  # every handler; when stopped, its own exit sends the last signal.
   _zsuggestion_menu_start_ticker() {
     (( _ZSUGGESTION_MENU_TICK_FD >= 0 )) && return 0
     local fd
@@ -1548,10 +1581,12 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         while true; do
           zselect -t 3
           print -r -- tick || exit
+          kill -CHLD $$
         done
       else
         while sleep 0.03; do
           print -r -- tick || exit
+          kill -CHLD $$
         done
       fi
     )
@@ -1571,7 +1606,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   _zsuggestion_menu_idle_stop() {
     (( _ZSUGGESTION_MENU_TICK_FD >= 0 )) || return 0
     [[ -n "$_ZSUGGESTION_PREVIEW_PATH" || -n "$_ZSUGGESTION_PREVIEW_COMMAND" ]] && return 0
-    (( _ZSUGGESTION_NATIVE_REQUEST_FD >= 0 )) && return 0
+    (( _ZSUGGESTION_NATIVE_REQUEST_FD >= 0 || _ZSUGGESTION_MENU_REQUEST_FD >= 0 )) && return 0
     if (( ! _ZSUGGESTION_NATIVE_REQUESTED )) && [[ -n "$_ZSUGGESTION_MENU_REQUEST_BUFFER" ]]; then
       return 0
     fi
@@ -1643,7 +1678,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         _ZSUGGESTION_NATIVE_INFLIGHT_BUFFER="$_ZSUGGESTION_MENU_REQUEST_BUFFER"
         _ZSUGGESTION_NATIVE_INFLIGHT_CURSOR=$_ZSUGGESTION_MENU_REQUEST_CURSOR
         _ZSUGGESTION_NATIVE_INFLIGHT_GENERATION=$_ZSUGGESTION_MENU_GENERATION
-        _zsuggestion_call_native_completion zsuggestion-native-capture
+        _zsuggestion_native_capture
         # Without a capture to wait for, show whatever was held for it.
         (( _ZSUGGESTION_NATIVE_REQUEST_FD < 0 && ${#_ZSUGGESTION_DAEMON_ACCEPTS} )) &&
           _zsuggestion_menu_publish
@@ -1696,6 +1731,10 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   }
 
   _zsuggestion_menu_line_init() {
+    # Ctrl-C skips the line-finish hook. Drop what the cancelled line still has
+    # pending first: measuring the prompt waits for input, which lets handlers
+    # run, and a late reply would put the old text back on this line.
+    _zsuggestion_menu_clear
     _zsuggestion_measure_prompt
     _ZSUGGESTION_FUZZY_ACTIVE=0
     _ZSUGGESTION_FUZZY_QUERY=""
