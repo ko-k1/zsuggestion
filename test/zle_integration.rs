@@ -9,6 +9,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -112,11 +113,14 @@ impl ZleSession {
             shell_quote(socket.to_str().unwrap()),
         );
 
+        // Tests start in parallel, so the clock alone does not make this unique.
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let server = format!("zsuggestion-ui-{}-{unique}", std::process::id());
+        let server = format!("zsuggestion-ui-{}-{unique}-{sequence}", std::process::id());
 
         let status = Command::new("tmux")
             .args([
@@ -216,16 +220,22 @@ impl ZleSession {
             sync_file,
             escape_request,
         };
-        // Hand every test an empty command line. A Ctrl-C that lands while a
-        // suggestion is being drawn can be lost, so check that it took effect.
+        // Hand every test an empty command line.
+        session.clear_line();
+        session
+    }
+
+    /// Cancels the edited line. A Ctrl-C that lands while suggestions are being
+    /// drawn is occasionally lost, so press it until the line is empty.
+    fn clear_line(&self) {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            session.send_keys("C-c");
-            session.wait_for_zle();
-            session.dump_state();
-            let fields = session.read_state_fields();
+            self.send_keys("C-c");
+            self.wait_for_zle();
+            self.dump_state();
+            let fields = self.read_state_fields();
             if fields[3].is_empty() {
-                return session;
+                return;
             }
             assert!(Instant::now() < deadline, "line not empty: {fields:?}");
         }
@@ -701,8 +711,7 @@ fn popup_appears_and_accept_candidate() {
     );
 
     // Key bindings are preserved after zsuggestion loads.
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
     let binding_file = session.temporary.path().join("enter-binding");
     session.send_keys_literal(&format!(
         "{{ bindkey '^M'; bindkey '^I'; bindkey '^[[Z'; }} > {}",
@@ -786,8 +795,7 @@ fn path_menu_arrow_keys_and_escape() {
     assert_eq!(history_down_fields[0], "0");
     assert_eq!(history_down_fields[3], "history-arrow-down");
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
@@ -831,8 +839,7 @@ fn history_is_bottom_tier() {
         "filesystem fixture did not compete with history: {history_priority_state}"
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
@@ -880,16 +887,14 @@ fn history_is_a_separate_list() {
     assert!(!regular.contains("Hist"), "{regular}");
 
     // Slow native completion does not withhold history, and takes over from it.
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
     session.send_keys_literal("zsuggestion-slow-fixture slow");
     session.wait_for_pane_contains("↺ zsuggestion-slow-fixture slow-history");
     session.wait_for_pane_contains("= slow-value");
     let regular = session.capture_pane(false);
     assert!(!regular.contains("↺"), "{regular}");
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
@@ -927,8 +932,7 @@ fn long_command_rows_preserve_suffixes() {
     session.send_keys_literal(&format!("{command} v"));
     wait_for_rows([" = visible-first-option ", " = visible-second-option "]);
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 
     // A word wider than the popup keeps its end, which tells the rows apart.
     session.send_keys_literal(&format!("{command} w"));
@@ -945,8 +949,7 @@ fn long_command_rows_preserve_suffixes() {
         " = … -fit-in-the-popup-second ",
     ]);
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
@@ -965,8 +968,7 @@ fn bracketed_paste_does_not_replace_line() {
         "typing after bracketed paste replaced the existing line"
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
@@ -1081,8 +1083,7 @@ fn native_completion_tab_fill_and_ssh_scp() {
         "native completion did not continue after accepting a complete match"
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 
     // SSH candidate.
     session.send_keys_literal("ssh ali");
@@ -1095,8 +1096,7 @@ fn native_completion_tab_fill_and_ssh_scp() {
         "Tab did not fill the SSH candidate"
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 
     // SCP remote destination candidate.
     session.send_keys_literal("scp zzu");
@@ -1109,8 +1109,7 @@ fn native_completion_tab_fill_and_ssh_scp() {
         "Tab did not fill the remote destination candidate"
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
@@ -1144,8 +1143,7 @@ fn native_user_prefix_is_not_duplicated() {
         "accepting the -U candidate inserted the wrong text"
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
@@ -1186,8 +1184,7 @@ fn filesystem_unique_candidate_and_exact_path() {
     );
 
     // Narrow to a unique candidate.
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
     session.send_keys_literal(&scp_path_prefix);
     session.send_keys_literal("a");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1215,8 +1212,7 @@ fn filesystem_unique_candidate_and_exact_path() {
         "Tab did not accept the unique filesystem candidate: {scp_unique_path}"
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 
     // Exact file path fill.
     let kitty_prefix = format!("nv {}/kitty.con", session.temporary.path().display());
@@ -1239,16 +1235,14 @@ fn filesystem_unique_candidate_and_exact_path() {
         "Tab did not fill the selected file candidate"
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
 fn reload_zshrc_restarts_ticker() {
     let session = ZleSession::new();
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
     let source_command = format!(
         "zle -D _zsuggestion-native-space; source {}",
         shell_quote(session.zdotdir.join(".zshrc").to_str().unwrap())
@@ -1289,8 +1283,7 @@ fn reload_zshrc_restarts_ticker() {
         "zsuggestion did not restart its ticker after .zshrc was sourced:\n{reloaded_capture}"
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
@@ -1317,8 +1310,7 @@ fn fuzzy_mode_ghost_and_escape() {
         "fuzzy-execute-test",
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
     session.send_keys_literal("  fzht");
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut fuzzy_capture = String::new();
@@ -1387,8 +1379,7 @@ fn fuzzy_mode_ghost_and_escape() {
     );
     assert_eq!(accepted_fields[7], "0");
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 
     // Fuzzy Enter executes the selected command.
     session.send_keys_literal("  fuzzy-enter-executed");
@@ -1411,8 +1402,7 @@ fn fuzzy_mode_ghost_and_escape() {
     let first_fields = session.read_state_fields();
     assert_eq!(first_fields[7], "1");
     assert_eq!(first_fields[9], "stale");
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 
     session.send_keys_literal("  fresh");
     session.dump_state();
@@ -1426,8 +1416,7 @@ fn fuzzy_mode_ghost_and_escape() {
     assert_eq!(escaped_fields[7], "0");
     assert_eq!(escaped_fields[9], "");
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
@@ -1459,8 +1448,7 @@ fn history_search_ctrl_r() {
     };
 
     // The typed line seeds a history-only query that replaces the whole line.
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
     session.send_keys_literal("ctrl-r");
     session.send_keys("C-r");
     let capture = wait_for_capture("echo ctrl-r-beta");
@@ -1495,8 +1483,7 @@ fn history_search_ctrl_r() {
     assert_eq!(escaped[7], "0");
 
     // On an empty line Ctrl-R lists recent history; Tab fills the selection.
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
     session.send_keys("C-r");
     let listed = session.wait_for_search_rows();
     assert_eq!(listed[3], "");
@@ -1509,8 +1496,7 @@ fn history_search_ctrl_r() {
     assert_eq!(accepted[7], "0");
 
     // Enter runs the selected history entry.
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
     session.send_keys_literal("ctrl-r-enter");
     session.send_keys("C-r");
     session.wait_for_search_rows();
@@ -1564,8 +1550,7 @@ fn paste_into_search_extends_the_query() {
         );
         assert_eq!(fields[9], query, "{open_search}");
 
-        session.send_keys("C-c");
-        session.wait_for_zle();
+        session.clear_line();
     }
 }
 
@@ -1606,8 +1591,7 @@ fn double_space_inside_a_command_is_literal() {
     let fields = session.read_state_fields();
     assert_eq!(fields[7], "0", "indentation opened search: {fields:?}");
     assert_eq!(fields[3], "  ");
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
@@ -1636,8 +1620,7 @@ fn search_does_not_accept_rows_of_an_earlier_query() {
         let fields = session.wait_for_search_rows();
         assert_eq!(fields[7], "1", "{key:?} accepted a stale row: {fields:?}");
         assert_eq!(fields[9], "stale-row-b");
-        session.send_keys("C-c");
-        session.wait_for_zle();
+        session.clear_line();
     }
 
     // Once the rows answer the query, Enter runs the one that is shown.
@@ -1654,8 +1637,7 @@ fn search_does_not_accept_rows_of_an_earlier_query() {
 fn command_and_file_previews() {
     let session = ZleSession::new();
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 
     session.record_command(
         "echo fuzzy-history-target",
@@ -1683,8 +1665,7 @@ fn command_and_file_previews() {
         "history-only suggestions opened an unnecessary preview:\n{history_capture}"
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
     session.send_keys_literal("ls ");
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut command_preview_capture = String::new();
@@ -1707,8 +1688,7 @@ fn command_and_file_previews() {
         "safe eza-backed ls command preview was absent:\n{command_preview_capture}"
     );
 
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 
     // File preview: switch rows and the preview follows.
     let preview_file = session.temporary.path().join("preview-target.txt");
@@ -1753,8 +1733,7 @@ fn command_and_file_previews() {
     );
 
     session.resize_pane(80, 24);
-    session.send_keys("C-c");
-    session.wait_for_zle();
+    session.clear_line();
 }
 
 #[test]
