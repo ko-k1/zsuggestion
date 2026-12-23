@@ -204,7 +204,7 @@ impl ZleSession {
             "existing syntax highlight was lost after popup rendering:\n{capture:?}"
         );
 
-        Self {
+        let session = Self {
             server,
             binary,
             config,
@@ -215,7 +215,11 @@ impl ZleSession {
             state_dump,
             sync_file,
             escape_request,
-        }
+        };
+        // Hand every test an empty command line.
+        session.send_keys("C-c");
+        session.wait_for_zle();
+        session
     }
 
     fn send_keys(&self, keys: &str) {
@@ -646,6 +650,8 @@ fn popup_appears_and_accept_candidate() {
     let session = ZleSession::new();
 
     // Accept the highlighted candidate with Ctrl-Space.
+    session.send_keys_literal("zsu");
+    session.wait_for_pane_contains("Cmd");
     session.send_keys("C-Space");
 
     let deadline = Instant::now() + Duration::from_secs(2);
