@@ -53,8 +53,6 @@ The current slice includes:
 - Image and PDF candidates show bounded metadata rather than graphics.
 - Direct executable `--help` probing runs only on macOS, through a sandbox;
   other platforms use man pages only and never start a program to describe it.
-- The declared Rust 1.89 minimum is not exercised by the CI MSRV job (which
-  tests Rust 1.120.0).
 
 ## Unverified
 
@@ -62,7 +60,6 @@ The current slice includes:
   exists but was not exercised here).
 - Performance with very large history databases or many concurrent shells.
 - The ZLE integration test (skipped here because tmux is unavailable).
-- The declared Rust 1.89 minimum on a matching toolchain.
 
 This file describes present reality, not planned work. Keep plans in
 [ROADMAP.md](ROADMAP.md), and avoid treating a passing test as evidence for
