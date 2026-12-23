@@ -44,6 +44,9 @@ headings that have no entries for a release.
 - `Enter`, `Tab`, and `Ctrl-Space` no longer accept a search result left over
   from an earlier query while new results are still loading; the key beeps
   instead.
+- `Ctrl-C` cancels the command line also when pressed while suggestions are
+  loading. Previously it was sometimes ignored until the next key, or the
+  cancelled text came back on the new line, most often over SSH.
 - History no longer stays hidden until slow Zsh completion finishes when the
   history lookup itself takes longer than about 300 ms.
 - Subcommands, flags, and values from Zsh completion (for example branches and
