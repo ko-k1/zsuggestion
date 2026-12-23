@@ -35,8 +35,9 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   typeset -g _ZSUGGESTION_IN_NATIVE_COMPLETION=0
   typeset -g _ZSUGGESTION_IN_BRACKETED_PASTE=0
   typeset -g _ZSUGGESTION_FUZZY_ACTIVE=0
-  typeset -g _ZSUGGESTION_FUZZY_BASE=""
   typeset -g _ZSUGGESTION_FUZZY_QUERY=""
+  # 1 once the rows on screen answer the current query.
+  typeset -g _ZSUGGESTION_FUZZY_SETTLED=0
   typeset -g _ZSUGGESTION_FUZZY_KEYTIMEOUT=-1
   typeset -g _ZSUGGESTION_FUZZY_PREVIOUS_KEYMAP=""
   # "all" for Space Space (history and commands), "history" for Ctrl-R.
@@ -259,7 +260,6 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       zle -K "$_ZSUGGESTION_FUZZY_PREVIOUS_KEYMAP" 2>/dev/null
     fi
     _ZSUGGESTION_FUZZY_ACTIVE=0
-    _ZSUGGESTION_FUZZY_BASE=""
     _ZSUGGESTION_FUZZY_QUERY=""
     _ZSUGGESTION_FUZZY_KEYTIMEOUT=-1
     _ZSUGGESTION_FUZZY_PREVIOUS_KEYMAP=""
@@ -304,8 +304,8 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     fi
   }
 
-  # Usage: _zsuggestion_fuzzy_start SCOPE BASE QUERY. The line becomes
-  # BASE followed by the editable QUERY; Escape restores the current line.
+  # Usage: _zsuggestion_fuzzy_start SCOPE QUERY. The line becomes the editable
+  # QUERY; Escape restores the current line.
   _zsuggestion_fuzzy_start() {
     _ZSUGGESTION_FUZZY_ORIGINAL="$BUFFER"
     _ZSUGGESTION_FUZZY_ORIGINAL_CURSOR=$CURSOR
@@ -315,15 +315,15 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     _ZSUGGESTION_FUZZY_ACTIVE=1
     zle -K zsuggestion-fuzzy
     _ZSUGGESTION_FUZZY_SCOPE="$1"
-    _ZSUGGESTION_FUZZY_BASE="$2"
-    _ZSUGGESTION_FUZZY_QUERY="$3"
+    _ZSUGGESTION_FUZZY_QUERY="$2"
     _ZSUGGESTION_MENU_INDEX=1
     _ZSUGGESTION_MENU_START=1
     _zsuggestion_fuzzy_refresh
   }
 
   _zsuggestion_fuzzy_refresh() {
-    BUFFER="${_ZSUGGESTION_FUZZY_BASE}${_ZSUGGESTION_FUZZY_QUERY}"
+    _ZSUGGESTION_FUZZY_SETTLED=0
+    BUFFER="$_ZSUGGESTION_FUZZY_QUERY"
     CURSOR=${#BUFFER}
     _ZSUGGESTION_MENU_BUFFER="$BUFFER"
     _zsuggestion_menu_schedule
@@ -494,8 +494,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     POSTDISPLAY="$ghost"
     local buffer_end=${#input}
     if (( _ZSUGGESTION_FUZZY_ACTIVE && ${#_ZSUGGESTION_FUZZY_QUERY} )); then
-      local query_start=${#_ZSUGGESTION_FUZZY_BASE}
-      region_highlight+=("$query_start $buffer_end fg=__ZSUGGESTION_UI_ACCENT__,bold memo=zsuggestion")
+      region_highlight+=("0 $buffer_end fg=__ZSUGGESTION_UI_ACCENT__,bold memo=zsuggestion")
     fi
     if [[ -n "$ghost" ]]; then
       region_highlight+=("$buffer_end $(( buffer_end + ${#ghost} )) fg=__ZSUGGESTION_UI_GHOST__ memo=zsuggestion")
@@ -559,8 +558,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       region_highlight=( "${(@)region_highlight:#*memo=zsuggestion*}" )
       POSTDISPLAY=""
       if (( _ZSUGGESTION_FUZZY_ACTIVE && ${#_ZSUGGESTION_FUZZY_QUERY} )); then
-        local query_start=${#_ZSUGGESTION_FUZZY_BASE}
-        region_highlight+=("$query_start ${#input} fg=__ZSUGGESTION_UI_ACCENT__,bold memo=zsuggestion")
+        region_highlight+=("0 ${#input} fg=__ZSUGGESTION_UI_ACCENT__,bold memo=zsuggestion")
       fi
       # Keep Ctrl-R search visible while nothing matches.
       if (( _ZSUGGESTION_FUZZY_ACTIVE )) && [[ "$_ZSUGGESTION_FUZZY_SCOPE" == history ]]; then
@@ -896,6 +894,9 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     local kind="${_ZSUGGESTION_MENU_KINDS[$_ZSUGGESTION_MENU_INDEX]}"
     (( CURSOR == ${#BUFFER} )) || return 1
     if (( _ZSUGGESTION_FUZZY_ACTIVE )); then
+      # Until new results arrive the rows still answer an earlier query, so
+      # accepting one could run a command the query does not match.
+      (( _ZSUGGESTION_FUZZY_SETTLED )) || return 1
       _zsuggestion_menu_clear
       BUFFER="$accept"
       [[ "$source" == command && "$BUFFER" != *[[:space:]]* ]] && BUFFER+=" "
@@ -1259,6 +1260,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     exec {fd}<&-
 
     _ZSUGGESTION_MENU_REQUEST_FD=-1
+    _ZSUGGESTION_FUZZY_SETTLED=$_ZSUGGESTION_FUZZY_ACTIVE
     _ZSUGGESTION_DAEMON_ACCEPTS=("${accepts[@]}")
     _ZSUGGESTION_DAEMON_DISPLAYS=("${displays[@]}")
     _ZSUGGESTION_DAEMON_DESCRIPTIONS=("${descriptions[@]}")
@@ -1626,9 +1628,10 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       if (( _ZSUGGESTION_NATIVE_REQUEST_TICKS > 50 )); then
         _zsuggestion_native_cancel
         _zsuggestion_menu_publish
-      elif (( _ZSUGGESTION_NATIVE_REQUEST_TICKS == 10 && ! _ZSUGGESTION_MENU_ACTIVE &&
+      elif (( _ZSUGGESTION_NATIVE_REQUEST_TICKS >= 10 && ! _ZSUGGESTION_MENU_ACTIVE &&
               ${#_ZSUGGESTION_DAEMON_ACCEPTS} )); then
-        # Slow native completion: stop holding history back.
+        # Slow native completion: stop holding history back, also when it only
+        # arrives after this point.
         _zsuggestion_menu_publish
       fi
     fi
@@ -1695,7 +1698,6 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   _zsuggestion_menu_line_init() {
     _zsuggestion_measure_prompt
     _ZSUGGESTION_FUZZY_ACTIVE=0
-    _ZSUGGESTION_FUZZY_BASE=""
     _ZSUGGESTION_FUZZY_QUERY=""
     POSTDISPLAY=""
     _ZSUGGESTION_MENU_BUFFER="$BUFFER"
@@ -1762,9 +1764,11 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       _zsuggestion_fuzzy_refresh
       return
     fi
-    if [[ "$LBUFFER" == *" " ]] && (( CURSOR == ${#BUFFER} )); then
-      LBUFFER="${LBUFFER% }"
-      _zsuggestion_fuzzy_start all "$BUFFER" ""
+    # Only at the start of a new command: inside one, or while indenting a
+    # continuation line, a double space is ordinary text.
+    if [[ "$CONTEXT" == start && "$BUFFER" == " " ]] && (( CURSOR == 1 )); then
+      BUFFER=""
+      _zsuggestion_fuzzy_start all ""
       return
     fi
     zle _zsuggestion-native-space
@@ -1801,11 +1805,20 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     _zsuggestion_menu_refresh
   }
 
+  # Pasted text extends the search query. Line breaks become spaces, so a
+  # multi-line paste can neither leave search nor run anything.
+  _zsuggestion_fuzzy_paste() {
+    local pasted
+    zle .bracketed-paste pasted
+    pasted="${pasted//[[:cntrl:]]/ }"
+    _ZSUGGESTION_FUZZY_QUERY+="${pasted%"${pasted##*[^[:space:]]}"}"
+    _zsuggestion_fuzzy_refresh
+  }
+
   _zsuggestion_interrupt() {
     _zsuggestion_menu_clear 1
     POSTDISPLAY=""
     _ZSUGGESTION_FUZZY_ACTIVE=0
-    _ZSUGGESTION_FUZZY_BASE=""
     _ZSUGGESTION_FUZZY_QUERY=""
     _ZSUGGESTION_MENU_REQUEST_BUFFER=""
     zle _zsuggestion-native-interrupt
@@ -1880,7 +1893,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     fi
     _zsuggestion_menu_clear 1
     POSTDISPLAY=""
-    _zsuggestion_fuzzy_start history "" "$BUFFER"
+    _zsuggestion_fuzzy_start history "$BUFFER"
   }
 
   _zsuggestion_fuzzy_execute() {
@@ -2205,6 +2218,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   zle -N zsuggestion-space _zsuggestion_space
   zle -N backward-delete-char _zsuggestion_backward_delete
   zle -N bracketed-paste _zsuggestion_bracketed_paste
+  zle -N zsuggestion-fuzzy-paste _zsuggestion_fuzzy_paste
   zle -N zsuggestion-interrupt _zsuggestion_interrupt
   bindkey '__ZSUGGESTION_COMPLETION_KEY__' zsuggestion-complete
   bindkey '^N' zsuggestion-menu-down
@@ -2234,6 +2248,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   bindkey -M zsuggestion-fuzzy '^M' zsuggestion-fuzzy-execute
   bindkey -M zsuggestion-fuzzy '^C' zsuggestion-interrupt
   bindkey -M zsuggestion-fuzzy '^[' zsuggestion-escape
+  bindkey -M zsuggestion-fuzzy '^[[200~' zsuggestion-fuzzy-paste
   bindkey -M zsuggestion-fuzzy '^R' zsuggestion-history-search
 
   if [[ -n "${HISTFILE:-}" && -r "$HISTFILE" ]]; then

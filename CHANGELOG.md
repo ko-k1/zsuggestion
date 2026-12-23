@@ -30,9 +30,22 @@ headings that have no entries for a release.
   entries match, `Down` past the last suggestion opens them, and each is shown
   as a whole command. History opens by itself only when nothing else matches,
   and no longer flashes up before flags and subcommands arrive.
+- `Space Space` opens fuzzy search only on an empty command line. Inside a
+  command, or while indenting a continuation line, two spaces are now ordinary
+  text, so `Enter` runs what you typed instead of a search result.
+- On Linux, zsuggestion no longer runs programs with `--help` to describe them,
+  because a program that ignores the argument would do its real work.
+  Descriptions there come from man pages only.
 
 ### Fixed
 
+- Pasting while searching with `Ctrl-R` or `Space Space` adds the text to the
+  query. Previously the search closed and each pasted line ran immediately.
+- `Enter`, `Tab`, and `Ctrl-Space` no longer accept a search result left over
+  from an earlier query while new results are still loading; the key beeps
+  instead.
+- History no longer stays hidden until slow Zsh completion finishes when the
+  history lookup itself takes longer than about 300 ms.
 - Subcommands, flags, and values from Zsh completion (for example branches and
   `--create` after `git switch `) are listed above directories and files again
   instead of below them.

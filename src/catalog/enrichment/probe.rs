@@ -1,9 +1,9 @@
-//! Bounded `man` and `--help` probes that feed the help/man parsers.
+//! Bounded `man` probes, and sandboxed `--help` probes on macOS, that feed the
+//! help/man parsers.
 //!
 //! Each probe runs in its own process group with a hard timeout, a file-size
 //! rlimit, and output redirected to an owner-private temporary file.
 
-use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::OpenOptionsExt;
@@ -72,10 +72,11 @@ fn man_enrichment(name: &str, output_dir: &Path) -> Option<Enrichment> {
     })
 }
 
-#[cfg(target_os = "macos")]
+/// Runs the program with `--help`, only inside the macOS sandbox. A program may
+/// ignore the argument and do its real work, so elsewhere it is never started.
 fn help_enrichment(job: &DescriptionJob, output_dir: &Path) -> Option<Enrichment> {
     let sandbox = Path::new("/usr/bin/sandbox-exec");
-    if !sandbox.is_file() {
+    if !cfg!(target_os = "macos") || !sandbox.is_file() {
         return None;
     }
     let mut command = Command::new(sandbox);
@@ -94,33 +95,6 @@ fn help_enrichment(job: &DescriptionJob, output_dir: &Path) -> Option<Enrichment
         .env("PAGER", "cat")
         .env("MANPAGER", "cat")
         .env("TERM", "dumb");
-    let output = run_bounded(command, output_dir, HELP_TIMEOUT)?;
-    Some(Enrichment {
-        description: parse_help_description(&job.name, &output),
-        options: parse_options(&output),
-        subcommands: parse_subcommands(&output),
-        option_values: parse_option_values(&output),
-    })
-}
-
-#[cfg(not(target_os = "macos"))]
-fn help_enrichment(job: &DescriptionJob, output_dir: &Path) -> Option<Enrichment> {
-    let home = env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/tmp"));
-    let mut command = Command::new(&job.path);
-    command
-        .arg("--help")
-        .env_clear()
-        .env("HOME", home)
-        .env("LC_ALL", "C")
-        .env("NO_COLOR", "1")
-        .env("PAGER", "cat")
-        .env("MANPAGER", "cat")
-        .env("TERM", "dumb")
-        .current_dir("/")
-        .stdin(Stdio::null())
-        .process_group(0);
     let output = run_bounded(command, output_dir, HELP_TIMEOUT)?;
     Some(Enrichment {
         description: parse_help_description(&job.name, &output),
@@ -215,8 +189,29 @@ fn temporary_output(directory: &Path) -> Option<(PathBuf, File)> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cache::fingerprint;
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use tempfile::tempdir;
+
+    #[test]
+    fn enrichment_never_runs_a_program_with_side_effects() {
+        let directory = tempdir().unwrap();
+        let marker = directory.path().join("ran");
+        let path = directory.path().join("zsuggestion-probe-fixture");
+        fs::write(&path, format!("#!/bin/sh\n: > '{}'\n", marker.display())).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        let job = DescriptionJob {
+            name: "zsuggestion-probe-fixture".to_owned(),
+            fingerprint: fingerprint(&path, &fs::metadata(&path).unwrap()),
+            path,
+            authored_description: false,
+        };
+
+        discover_enrichment(&job, directory.path());
+
+        assert!(!marker.exists(), "probing ran an unsandboxed program");
+    }
 
     #[test]
     fn description_process_has_a_hard_timeout() {
