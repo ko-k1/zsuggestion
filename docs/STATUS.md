@@ -17,8 +17,9 @@ The current slice includes:
   history import and recency-first ranking.
 - Cached `PATH` command inventory, shell builtins, semantic command icons, and
   authored descriptions for common tools.
-- Lazy command-description enrichment from exact man pages and sandboxed
-  `--help` output, with persistent caching keyed by executable identity.
+- Lazy command-description enrichment from exact man pages and, on macOS,
+  sandboxed `--help` output, with persistent caching keyed by executable
+  identity.
 - Cached root subcommands and documented option values parsed from help
   sections.
 - Asynchronous native Zsh candidate capture for append-safe options,
@@ -50,8 +51,8 @@ The current slice includes:
 - Native Zsh capture accepts only append-safe candidates. Quoting, in-word
   replacement, and other native edit semantics remain delegated to Zsh.
 - Image and PDF candidates show bounded metadata rather than graphics.
-- Direct executable `--help` probing runs through a sandbox only on macOS;
-  other platforms use man pages only.
+- Direct executable `--help` probing runs only on macOS, through a sandbox;
+  other platforms use man pages only and never start a program to describe it.
 - The declared Rust 1.89 minimum is not exercised by the CI MSRV job (which
   tests Rust 1.120.0).
 

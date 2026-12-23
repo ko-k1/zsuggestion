@@ -33,6 +33,9 @@ headings that have no entries for a release.
 - `Space Space` opens fuzzy search only on an empty command line. Inside a
   command, or while indenting a continuation line, two spaces are now ordinary
   text, so `Enter` runs what you typed instead of a search result.
+- On Linux, zsuggestion no longer runs programs with `--help` to describe them,
+  because a program that ignores the argument would do its real work.
+  Descriptions there come from man pages only.
 
 ### Fixed
 

@@ -144,7 +144,7 @@ src/
       mod.rs
       known.rs       authored descriptions and shell builtins
       parse.rs       conservative man/help parsers
-      probe.rs       sandboxed, time-bounded man / --help subprocesses
+      probe.rs       time-bounded man and sandboxed macOS --help probes
       cache.rs       fingerprinted, owner-private JSON enrichment cache
   domain/            completion orchestration
     mod.rs           complete(), fuzzy(), request validation, tier merging
