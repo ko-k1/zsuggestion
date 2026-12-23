@@ -36,6 +36,8 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   typeset -g _ZSUGGESTION_IN_BRACKETED_PASTE=0
   typeset -g _ZSUGGESTION_FUZZY_ACTIVE=0
   typeset -g _ZSUGGESTION_FUZZY_QUERY=""
+  # 1 once the rows on screen answer the current query.
+  typeset -g _ZSUGGESTION_FUZZY_SETTLED=0
   typeset -g _ZSUGGESTION_FUZZY_KEYTIMEOUT=-1
   typeset -g _ZSUGGESTION_FUZZY_PREVIOUS_KEYMAP=""
   # "all" for Space Space (history and commands), "history" for Ctrl-R.
@@ -320,6 +322,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   }
 
   _zsuggestion_fuzzy_refresh() {
+    _ZSUGGESTION_FUZZY_SETTLED=0
     BUFFER="$_ZSUGGESTION_FUZZY_QUERY"
     CURSOR=${#BUFFER}
     _ZSUGGESTION_MENU_BUFFER="$BUFFER"
@@ -891,6 +894,9 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     local kind="${_ZSUGGESTION_MENU_KINDS[$_ZSUGGESTION_MENU_INDEX]}"
     (( CURSOR == ${#BUFFER} )) || return 1
     if (( _ZSUGGESTION_FUZZY_ACTIVE )); then
+      # Until new results arrive the rows still answer an earlier query, so
+      # accepting one could run a command the query does not match.
+      (( _ZSUGGESTION_FUZZY_SETTLED )) || return 1
       _zsuggestion_menu_clear
       BUFFER="$accept"
       [[ "$source" == command && "$BUFFER" != *[[:space:]]* ]] && BUFFER+=" "
@@ -1254,6 +1260,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     exec {fd}<&-
 
     _ZSUGGESTION_MENU_REQUEST_FD=-1
+    _ZSUGGESTION_FUZZY_SETTLED=$_ZSUGGESTION_FUZZY_ACTIVE
     _ZSUGGESTION_DAEMON_ACCEPTS=("${accepts[@]}")
     _ZSUGGESTION_DAEMON_DISPLAYS=("${displays[@]}")
     _ZSUGGESTION_DAEMON_DESCRIPTIONS=("${descriptions[@]}")

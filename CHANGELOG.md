@@ -38,6 +38,9 @@ headings that have no entries for a release.
 
 - Pasting while searching with `Ctrl-R` or `Space Space` adds the text to the
   query. Previously the search closed and each pasted line ran immediately.
+- `Enter`, `Tab`, and `Ctrl-Space` no longer accept a search result left over
+  from an earlier query while new results are still loading; the key beeps
+  instead.
 - Subcommands, flags, and values from Zsh completion (for example branches and
   `--create` after `git switch `) are listed above directories and files again
   instead of below them.

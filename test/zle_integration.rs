@@ -329,6 +329,21 @@ impl ZleSession {
             .unwrap();
     }
 
+    /// Waits until the search rows answer the whole query, so a key that
+    /// accepts a row is not refused as too early.
+    fn wait_for_search_rows(&self) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.dump_state();
+            let fields = self.read_state_fields();
+            if fields[8] == "1" && fields[1] != "0" {
+                return fields;
+            }
+            assert!(Instant::now() < deadline, "no search rows: {fields:?}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn wait_for_pane_contains(&self, expected: &str) {
         wait_for_pane(&self.server, expected);
     }
@@ -472,7 +487,7 @@ _zsuggestion_test_dump_state() {{
     command rm -f -- {escape_request}
     _zsuggestion_escape
   fi
-  print -r -- "$_ZSUGGESTION_MENU_ACTIVE|${{#_ZSUGGESTION_MENU_ACCEPTS}}|$_ZSUGGESTION_MENU_BUFFER|$BUFFER|${{_ZSUGGESTION_MENU_ACCEPTS[1]}}|$_ZSUGGESTION_MENU_INDEX|${{_ZSUGGESTION_MENU_DISPLAYS[$_ZSUGGESTION_MENU_INDEX]}}|$_ZSUGGESTION_FUZZY_ACTIVE|$_ZSUGGESTION_FUZZY_BASE|$_ZSUGGESTION_FUZZY_QUERY|$_ZSUGGESTION_PREVIEW_FD|$_ZSUGGESTION_PREVIEW_TICKS|$_ZSUGGESTION_PREVIEW_PATH|${{(j:;:)_ZSUGGESTION_PREVIEW_LINES}}|${{(j:;:)_ZSUGGESTION_MENU_DISPLAYS}}|${{POSTDISPLAY%%$'\n'*}}|${{(j:;:)_ZSUGGESTION_MENU_SOURCES}}|$_ZSUGGESTION_DUMP_SEQ" > {state_dump}.new && command mv -f {state_dump}.new {state_dump}
+  print -r -- "$_ZSUGGESTION_MENU_ACTIVE|${{#_ZSUGGESTION_MENU_ACCEPTS}}|$_ZSUGGESTION_MENU_BUFFER|$BUFFER|${{_ZSUGGESTION_MENU_ACCEPTS[1]}}|$_ZSUGGESTION_MENU_INDEX|${{_ZSUGGESTION_MENU_DISPLAYS[$_ZSUGGESTION_MENU_INDEX]}}|$_ZSUGGESTION_FUZZY_ACTIVE|$_ZSUGGESTION_FUZZY_SETTLED|$_ZSUGGESTION_FUZZY_QUERY|$_ZSUGGESTION_PREVIEW_FD|$_ZSUGGESTION_PREVIEW_TICKS|$_ZSUGGESTION_PREVIEW_PATH|${{(j:;:)_ZSUGGESTION_PREVIEW_LINES}}|${{(j:;:)_ZSUGGESTION_MENU_DISPLAYS}}|${{POSTDISPLAY%%$'\n'*}}|${{(j:;:)_ZSUGGESTION_MENU_SOURCES}}|$_ZSUGGESTION_DUMP_SEQ" > {state_dump}.new && command mv -f {state_dump}.new {state_dump}
 }}
 _zsuggestion_test_sync() {{
   : > {sync_file}
@@ -1328,14 +1343,7 @@ fn fuzzy_mode_ghost_and_escape() {
 
     // Re-enter fuzzy and accept with Tab.
     session.send_keys_literal("  fzht");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        fuzzy_capture = session.capture_pane(false);
-        if fuzzy_capture.contains("echo fuzzy-history-target") {
-            break;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
+    session.wait_for_search_rows();
     session.send_keys("Tab");
     session.dump_state();
     let accepted_fields = session.read_state_fields();
@@ -1350,7 +1358,7 @@ fn fuzzy_mode_ghost_and_escape() {
 
     // Fuzzy Enter executes the selected command.
     session.send_keys_literal("  fuzzy-enter-executed");
-    session.wait_for_pane_contains("Enter run");
+    session.wait_for_search_rows();
     session.send_keys("Enter");
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline && !Path::new("/tmp/fuzzy-executed-test").exists() {
@@ -1456,9 +1464,7 @@ fn history_search_ctrl_r() {
     session.send_keys("C-c");
     session.wait_for_zle();
     session.send_keys("C-r");
-    wait_for_capture("echo ctrl-r-beta");
-    session.dump_state();
-    let listed = session.read_state_fields();
+    let listed = session.wait_for_search_rows();
     assert_eq!(listed[3], "");
     assert_eq!(listed[7], "1");
     let selected = listed[6].clone();
@@ -1473,7 +1479,7 @@ fn history_search_ctrl_r() {
     session.wait_for_zle();
     session.send_keys_literal("ctrl-r-enter");
     session.send_keys("C-r");
-    session.wait_for_pane_contains("Enter run");
+    session.wait_for_search_rows();
     session.send_keys("Enter");
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline && !executed.exists() {
@@ -1568,6 +1574,46 @@ fn double_space_inside_a_command_is_literal() {
     assert_eq!(fields[3], "  ");
     session.send_keys("C-c");
     session.wait_for_zle();
+}
+
+#[test]
+fn search_does_not_accept_rows_of_an_earlier_query() {
+    let session = ZleSession::new();
+    let stale = session.temporary.path().join("stale-row-a");
+    let wanted = session.temporary.path().join("stale-row-b");
+    for marker in [&stale, &wanted] {
+        session.record_command(
+            &marker_command(marker),
+            session.temporary.path(),
+            0,
+            "stale-row-test",
+        );
+    }
+
+    // Each key arrives in the same burst as the last query edit, before the
+    // rows can be replaced.
+    for key in ["\r", "\t"] {
+        session.send_keys("C-r");
+        session.send_keys_literal("stale-row-a");
+        assert_eq!(session.wait_for_search_rows()[1], "1");
+        session.send_keys_literal(&format!("\u{7f}b{key}"));
+        thread::sleep(Duration::from_millis(500));
+        assert!(!stale.exists(), "Enter ran a row of the earlier query");
+        let fields = session.wait_for_search_rows();
+        assert_eq!(fields[7], "1", "{key:?} accepted a stale row: {fields:?}");
+        assert_eq!(fields[9], "stale-row-b");
+        session.send_keys("C-c");
+        session.wait_for_zle();
+    }
+
+    // Once the rows answer the query, Enter runs the one that is shown.
+    session.send_keys("C-r");
+    session.send_keys_literal("stale-row-b");
+    session.wait_for_search_rows();
+    session.send_keys("Enter");
+    session.wait_for_zle();
+    assert!(wanted.exists(), "Enter did not run the matching row");
+    assert!(!stale.exists());
 }
 
 #[test]
