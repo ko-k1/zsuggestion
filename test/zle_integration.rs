@@ -1814,7 +1814,10 @@ fn ascii_non_utf8_fallback_menu() {
     assert_eq!(cursor_x(&session.server, "test:ascii.0"), 5);
 
     session.send_keys_target("test:ascii.0", "BSpace");
-    thread::sleep(Duration::from_millis(50));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while cursor_x(&session.server, "test:ascii.0") != 4 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(cursor_x(&session.server, "test:ascii.0"), 4);
     session.dump_state_target("test:ascii.0");
     let ascii_state = fs::read_to_string(&session.state_dump).unwrap();
