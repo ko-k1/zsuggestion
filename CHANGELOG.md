@@ -23,6 +23,14 @@ headings that have no entries for a release.
   roadmap, architecture decision records, changelog, project policies, and
   generated agent guidance for the supported harnesses.
 
+### Changed
+
+- Command history is now a separate list in the completion menu instead of rows
+  below commands, flags, and subcommands. The footer shows how many history
+  entries match, `Down` past the last suggestion opens them, and each is shown
+  as a whole command. History opens by itself only when nothing else matches,
+  and no longer flashes up before flags and subcommands arrive.
+
 ### Fixed
 
 - Subcommands, flags, and values from Zsh completion (for example branches and
@@ -30,8 +38,7 @@ headings that have no entries for a release.
   instead of below them.
 - The menu no longer stops at `max_candidates` rows of the first matching kind:
   directories, files, and history still appear after a full list of commands,
-  subcommands, or options. History remains the bottom presentation tier and
-  never appears ahead of regular suggestions.
+  subcommands, or options.
 - Native Zsh completions for nested paths (`ls src/…`) and option values
   (`--color=…`) are now shown, and native directories end in `/`.
 - History no longer suggests paths that do not exist from the current
@@ -42,8 +49,7 @@ headings that have no entries for a release.
   not model, such as a trailing comment, are kept conservatively.
 - History rows that duplicate a regular suggestion of any kind (command,
   option, subcommand, value, file, or directory, from the daemon or native
-  Zsh completion) are replaced by the regular row, and remaining history stays
-  in the bottom tier instead of mixing with regular suggestions. For commands
+  Zsh completion) are replaced by the regular row. For commands
   whose operands are paths, `ls src` and `ls src/` count as the same row.
 - For simple command lines, directory-only commands (`cd`, `pushd`, `mkdir`,
   `rmdir`) now suggest directories only, and `popd`/`dirs` no longer receive

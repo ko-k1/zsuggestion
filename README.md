@@ -45,11 +45,12 @@ As you type, a menu appears and highlights the best suggestion:
 | `Enter` | Run your command as usual |
 
 Commands, flags, subcommands, values, files, and directories share the regular
-suggestion tier, with commands listed first. Your command history is an
-alternative at the bottom, and a matching history row gives way to the regular
-suggestion. For simple command lines, commands that only accept directories,
-such as `cd`, only show directory candidates. You never need completion scripts
-for each tool.
+suggestion list, with commands listed first. Your command history is a separate
+list that never mixes with it: the footer shows how many entries it has, and
+`Down` past the last suggestion opens it, with each entry shown as a whole
+command. It opens by itself only when there is nothing else to suggest. For
+simple command lines, commands that only accept directories, such as `cd`, only
+show directory candidates. You never need completion scripts for each tool.
 
 `Ctrl-R` replaces the shell's history search with the same menu: the line you
 have typed becomes the query, `Tab` puts the selected command on the line for

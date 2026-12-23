@@ -424,6 +424,11 @@ _zsuggestion_test_native() {{
   fi
 }}
 compdef _zsuggestion_test_native zsuggestion-native-fixture
+_zsuggestion_test_slow() {{
+  sleep 0.8
+  compadd slow-value
+}}
+compdef _zsuggestion_test_slow zsuggestion-slow-fixture
 _zsuggestion_test_file() {{
   compadd {preview_file} {preview_file_two}
 }}
@@ -798,6 +803,63 @@ fn history_is_bottom_tier() {
         fields[16].split(';').any(|source| source == "filesystem"),
         "filesystem fixture did not compete with history: {history_priority_state}"
     );
+
+    session.send_keys("C-c");
+    session.wait_for_zle();
+}
+
+#[test]
+fn history_is_a_separate_list() {
+    let session = ZleSession::new();
+    let recorded = "zsuggestion-native-fixture native/x -v";
+    for command in [recorded, "zsuggestion-slow-fixture slow-history"] {
+        session.record_command(command, session.temporary.path(), 0, "history-list-test");
+    }
+
+    // Native completion takes 120 ms here. History is known earlier, but must
+    // not stand in for the regular list while that is pending.
+    session.send_keys_literal("zsuggestion-native-fixture na");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let regular = loop {
+        let capture = session.capture_pane(false);
+        assert!(
+            !capture.contains("Hist"),
+            "history was listed with regular suggestions:\n{capture}"
+        );
+        if capture.contains("native/third/file") {
+            break capture;
+        }
+        assert!(Instant::now() < deadline, "regular list absent:\n{capture}");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert!(
+        regular.contains("1 history"),
+        "footer hides the history list:\n{regular}"
+    );
+
+    // Down past the last regular row opens the history list on its own.
+    for _ in 0..3 {
+        session.send_keys("Down");
+    }
+    session.wait_for_pane_contains(&format!("↺ {recorded}"));
+    let history = session.capture_pane(false);
+    assert!(history.contains(" History · "), "{history}");
+    assert!(!history.contains("native/second/file"), "{history}");
+
+    // Up returns to the regular list.
+    session.send_keys("Up");
+    session.wait_for_pane_contains("native/second/file");
+    let regular = session.capture_pane(false);
+    assert!(!regular.contains("Hist"), "{regular}");
+
+    // Slow native completion does not withhold history, and takes over from it.
+    session.send_keys("C-c");
+    session.wait_for_zle();
+    session.send_keys_literal("zsuggestion-slow-fixture slow");
+    session.wait_for_pane_contains("↺ zsuggestion-slow-fixture slow-history");
+    session.wait_for_pane_contains("= slow-value");
+    let regular = session.capture_pane(false);
+    assert!(!regular.contains("↺"), "{regular}");
 
     session.send_keys("C-c");
     session.wait_for_zle();

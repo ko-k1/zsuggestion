@@ -74,11 +74,17 @@ Providers are queried in strict order:
 The rendered menu keeps provider order within the regular suggestion tier:
 installed commands, then per-command options, subcommands, and values, then
 directories and files, followed by remaining native candidates. Recorded
-history is always last, so personal history never buries current command
-content. A history row that duplicates a regular suggestion of any kind,
-including a native one, is replaced by the regular row. Duplicates ignore
-trailing whitespace and, for commands whose operands are paths, a trailing
-`/`; other commands (such as `git checkout`) keep `src` and `src/` distinct.
+history sorts last and forms a separate list: the popup draws only the list
+that holds the selection, so history rows never appear among regular ones.
+Moving past the last regular row opens the history list, whose rows show whole
+command lines; the regular footer shows its size. While native completion is
+pending and no regular row is known, history is held back for about 300 ms, so
+it does not stand in for flags or subcommands that are about to arrive. Fuzzy
+search ranks all sources together and stays a single list. A history row that
+duplicates a regular suggestion of any kind, including a native one, is
+replaced by the regular row. Duplicates ignore trailing whitespace and, for
+commands whose operands are paths, a trailing `/`; other commands (such as `git
+checkout`) keep `src` and `src/` distinct.
 
 Shell aliases are shell-local, so the frontend sends them with each request
 rather than registering them with the shared daemon. While the command word is

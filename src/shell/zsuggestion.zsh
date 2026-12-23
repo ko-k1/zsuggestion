@@ -386,10 +386,11 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   }
 
   # Sets REPLY to the screen column where the word being completed starts and
-  # _ZSUGGESTION_ANCHOR_HEAD to the buffer text before that word.
+  # _ZSUGGESTION_ANCHOR_HEAD to the buffer text before that word. Rows that are
+  # whole command lines (fuzzy search, or $3 is 1) start where the line does.
   _zsuggestion_anchor() {
     local input="${1[1,$2]}" word head line prompt_column=$_ZSUGGESTION_PROMPT_COLUMN
-    if (( _ZSUGGESTION_FUZZY_ACTIVE )); then
+    if (( _ZSUGGESTION_FUZZY_ACTIVE || ${3:-0} )); then
       head=""
     else
       word="${input##*[[:space:]]}"
@@ -404,6 +405,51 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       line="$head"
     fi
     REPLY=$(( (prompt_column + ${(m)#line}) % ${COLUMNS:-80} ))
+  }
+
+  # Regular suggestions and recorded history are separate lists that never
+  # share the popup. History sorts last, so each list is one contiguous range
+  # of rows. Sets reply to the first and last row of the list that holds the
+  # selection, whether that list is history, and the number of history rows.
+  # Fuzzy search ranks every source together, so it stays a single list.
+  _zsuggestion_menu_list() {
+    local -a recorded
+    local -i total=${#_ZSUGGESTION_MENU_KINDS} regular
+    (( _ZSUGGESTION_FUZZY_ACTIVE )) || recorded=( "${(@M)_ZSUGGESTION_MENU_KINDS:#history}" )
+    regular=$(( total - ${#recorded} ))
+    if (( ${#recorded} && _ZSUGGESTION_MENU_INDEX > regular )); then
+      reply=($(( regular + 1 )) $total 1 ${#recorded})
+    else
+      reply=(1 $regular 0 ${#recorded})
+    fi
+  }
+
+  # Call before the rows change. Sets REPLY to the selected history row if the
+  # user moved to it, and to nothing if it is only selected by default.
+  _zsuggestion_menu_history_selection() {
+    local -a reply
+    REPLY=""
+    _zsuggestion_menu_list
+    (( reply[3] && _ZSUGGESTION_MENU_INDEX > 1 )) &&
+      REPLY="${_ZSUGGESTION_MENU_DISPLAYS[$_ZSUGGESTION_MENU_INDEX]}"
+    return 0
+  }
+
+  # Call after the rows change, with the REPLY from above. Rows arrive and
+  # leave asynchronously, so a selection must not drift into the other list.
+  _zsuggestion_menu_reselect() {
+    local -a reply
+    local -i regular found=0
+    (( _ZSUGGESTION_FUZZY_ACTIVE )) && return 0
+    _zsuggestion_menu_list
+    regular=$(( ${#_ZSUGGESTION_MENU_KINDS} - reply[4] ))
+    if [[ -n "$1" ]]; then
+      found=${_ZSUGGESTION_MENU_DISPLAYS[(Ie)$1]}
+      (( found )) || found=$(( reply[4] ? regular + 1 : 1 ))
+      _ZSUGGESTION_MENU_INDEX=$found
+    elif (( regular && _ZSUGGESTION_MENU_INDEX > regular )); then
+      _ZSUGGESTION_MENU_INDEX=$regular
+    fi
   }
 
   _zsuggestion_menu_render() {
@@ -431,7 +477,11 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     if [[ -z "$BUFFER" && -n "$_ZSUGGESTION_MENU_REQUEST_BUFFER" ]]; then
       cursor_position=$_ZSUGGESTION_MENU_REQUEST_CURSOR
     fi
-    local total=${#_ZSUGGESTION_MENU_DISPLAYS}
+    # Only the list that holds the selection is drawn.
+    local -a reply
+    _zsuggestion_menu_list
+    local first=$reply[1] last=$reply[2] in_history=$reply[3] history_total=$reply[4]
+    local total=$(( last - first + 1 ))
     local selected="$_ZSUGGESTION_MENU_DISPLAYS[$_ZSUGGESTION_MENU_INDEX]"
     if (( cursor_position == ${#input} )); then
       if (( _ZSUGGESTION_FUZZY_ACTIVE )); then
@@ -456,7 +506,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       _zsuggestion_preview_clear
       local compact_width=$(( ${COLUMNS:-80} - 1 ))
       if (( total > 0 && compact_width >= 8 )); then
-        _zsuggestion_anchor "$input" "$cursor_position"
+        _zsuggestion_anchor "$input" "$cursor_position" $in_history
         local compact_head="$_ZSUGGESTION_ANCHOR_HEAD" compact_typed="$input"
         local compact_padding compact_display="$selected" compact_completion=""
         if [[ -n "$compact_head" && "$compact_display" == "$compact_head"* ]]; then
@@ -522,7 +572,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     fi
     local window_size=$total
     (( window_size > __ZSUGGESTION_UI_MAX_VISIBLE__ )) && window_size=__ZSUGGESTION_UI_MAX_VISIBLE__
-    local max_start=$(( total - window_size + 1 ))
+    local max_start=$(( last - window_size + 1 ))
     if (( window_size > 2 )); then
       (( _ZSUGGESTION_MENU_INDEX <= _ZSUGGESTION_MENU_START && _ZSUGGESTION_MENU_START > 1 )) && \
         _ZSUGGESTION_MENU_START=$(( _ZSUGGESTION_MENU_INDEX - 1 ))
@@ -533,21 +583,19 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       (( _ZSUGGESTION_MENU_INDEX >= _ZSUGGESTION_MENU_START + window_size )) && \
         _ZSUGGESTION_MENU_START=$(( _ZSUGGESTION_MENU_INDEX - window_size + 1 ))
     fi
-    (( _ZSUGGESTION_MENU_START < 1 )) && _ZSUGGESTION_MENU_START=1
     (( _ZSUGGESTION_MENU_START > max_start )) && _ZSUGGESTION_MENU_START=$max_start
+    (( _ZSUGGESTION_MENU_START < first )) && _ZSUGGESTION_MENU_START=$first
     local end=$(( _ZSUGGESTION_MENU_START + window_size - 1 ))
 
-    # History is the bottom presentation tier. It renders like any other row
-    # and is never pinned below the viewport; if commands, options, or
-    # directories fill every visible row, history stays out of view.
-
     # Like an IDE completion popup: rows show the word being completed, the
-    # popup starts under that word, and its width fits the content.
-    _zsuggestion_anchor "$input" "$cursor_position"
+    # popup starts under that word, and its width fits the content. History
+    # rows show the whole command, so `git status --short` never reads as the
+    # subcommand `status --short`.
+    _zsuggestion_anchor "$input" "$cursor_position" $in_history
     local anchor_column=$REPLY anchor_head="$_ZSUGGESTION_ANCHOR_HEAD"
     local anchor_word="${input[${#anchor_head}+1,$cursor_position]}"
     local shown max_title=0 max_description=0
-    for (( index = 1; index <= total; index++ )); do
+    for (( index = first; index <= last; index++ )); do
       shown="$_ZSUGGESTION_MENU_DISPLAYS[$index]"
       [[ -n "$anchor_head" && "$shown" == "$anchor_head"* ]] && shown="${shown[${#anchor_head}+1,-1]}"
       (( ${(m)#shown} > max_title )) && max_title=${(m)#shown}
@@ -576,7 +624,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       thumb_size=$(( window_size * window_size / total ))
       (( thumb_size < 1 )) && thumb_size=1
       (( thumb_size > window_size )) && thumb_size=$window_size
-      thumb_pos=$(( (_ZSUGGESTION_MENU_START - 1) * (window_size - thumb_size) / (total - window_size) ))
+      thumb_pos=$(( (_ZSUGGESTION_MENU_START - first) * (window_size - thumb_size) / (total - window_size) ))
     fi
 
     # Rows start with a two-column marker and an icon, so shift left by four
@@ -599,6 +647,8 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       fi
       if (( ${#display} > title_width )); then
         display_truncated=1
+        # Shorten a whole command at a word boundary, not inside a word.
+        (( in_history )) && typed_part="${input%"${input##*[[:space:]]}"}"
         if (( ! _ZSUGGESTION_FUZZY_ACTIVE )) && [[ "$display" == "$typed_part"* ]]; then
           completion_tail="${display[${#typed_part}+1,-1]}"
         fi
@@ -697,7 +747,19 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       POSTDISPLAY+=$'\n'"${padding}${footer}"
       region_highlight+=("$line_start $(( line_start + ${#footer} )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
     else
-      local footer=" Up/Down select ${separator} Tab fill ${separator} __ZSUGGESTION_COMPLETION_KEY_LABEL__ full "
+      local footer=" Up/Down select ${separator} Tab fill "
+      local footer_key="${separator} __ZSUGGESTION_COMPLETION_KEY_LABEL__ full " footer_history=""
+      if (( in_history )); then
+        footer=" History ${separator}${footer}"
+      elif (( history_total )); then
+        footer_history="${separator} ${history_total} history "
+      fi
+      # The history list must stay visible, so the accept key yields first.
+      if (( ! history_total ||
+            indent + ${#footer} + ${#footer_key} + ${#footer_history} < ${COLUMNS:-80} )); then
+        footer+="$footer_key"
+      fi
+      footer+="$footer_history"
       line_start=$(( ${#input} + ${#POSTDISPLAY} + 1 + indent ))
       POSTDISPLAY+=$'\n'"${padding}${footer}"
       region_highlight+=("$line_start $(( line_start + ${#footer} )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
@@ -867,8 +929,12 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
 
   _zsuggestion_menu_refresh() {
     local previous_buffer="$_ZSUGGESTION_MENU_BUFFER" delta="" accept
-    local index retained_index=$_ZSUGGESTION_MENU_INDEX
-    local -a accepts displays descriptions kinds sources
+    local index REPLY history_selection
+    local -a accepts displays descriptions kinds sources reply
+    _zsuggestion_menu_list
+    local was_history=$reply[3]
+    _zsuggestion_menu_history_selection
+    history_selection="$REPLY"
     if (( _ZSUGGESTION_MENU_ACTIVE )) && [[ "$BUFFER" == "$previous_buffer"* ]]; then
       delta="${BUFFER[${#previous_buffer}+1,-1]}"
       for (( index = 1; index <= ${#_ZSUGGESTION_MENU_DISPLAYS}; index++ )); do
@@ -893,15 +959,17 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         sources+=("${_ZSUGGESTION_MENU_SOURCES[$index]}")
       done
     fi
-    if (( ${#displays} )); then
+    # When the last regular row stops matching, wait for new results instead of
+    # flashing the history list.
+    if (( ${#displays} )) && [[ $was_history == 1 || "${kinds[1]}" != history ]]; then
       _ZSUGGESTION_MENU_ACCEPTS=("${accepts[@]}")
       _ZSUGGESTION_MENU_DISPLAYS=("${displays[@]}")
       _ZSUGGESTION_MENU_DESCRIPTIONS=("${descriptions[@]}")
       _ZSUGGESTION_MENU_KINDS=("${kinds[@]}")
       _ZSUGGESTION_MENU_SOURCES=("${sources[@]}")
-      (( retained_index > ${#_ZSUGGESTION_MENU_DISPLAYS} )) && retained_index=${#_ZSUGGESTION_MENU_DISPLAYS}
-      (( retained_index < 1 )) && retained_index=1
-      _ZSUGGESTION_MENU_INDEX=$retained_index
+      _zsuggestion_menu_reselect "$history_selection"
+      (( _ZSUGGESTION_MENU_INDEX > ${#_ZSUGGESTION_MENU_DISPLAYS} )) && _ZSUGGESTION_MENU_INDEX=${#_ZSUGGESTION_MENU_DISPLAYS}
+      (( _ZSUGGESTION_MENU_INDEX < 1 )) && _ZSUGGESTION_MENU_INDEX=1
       # Keep the current viewport; render re-clamps it around the selection
       # so a refresh never makes the visible window jump.
       _ZSUGGESTION_MENU_BUFFER="$BUFFER"
@@ -1107,7 +1175,9 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   }
 
   _zsuggestion_menu_publish() {
-    local index display
+    local index display REPLY history_selection
+    _zsuggestion_menu_history_selection
+    history_selection="$REPLY"
     local -a redraw_hooks apply_hooks
     # Commands, structured, filesystem, and history each get their own
     # candidate budget; native results get a separate budget.
@@ -1132,6 +1202,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     _zsuggestion_menu_merge_native $limit
 
     _zsuggestion_menu_sort
+    _zsuggestion_menu_reselect "$history_selection"
 
     _ZSUGGESTION_MENU_RESTORE_INDEX=$_ZSUGGESTION_MENU_INDEX
     zstyle -a zle-line-pre-redraw widgets redraw_hooks
@@ -1203,8 +1274,11 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       _ZSUGGESTION_NATIVE_KINDS=()
       return 0
     fi
-    if (( ! _ZSUGGESTION_FUZZY_ACTIVE && ${#accepts} == 0 && _ZSUGGESTION_MENU_ACTIVE &&
-          $+functions[_main_complete] )) &&
+    # The daemon has no regular rows, but native completion may still supply
+    # them: hold history back so it never stands in for flags or subcommands.
+    # The native result, or the ticker if that is slow, publishes it.
+    if (( ! _ZSUGGESTION_FUZZY_ACTIVE && $+functions[_main_complete] )) &&
+       [[ ${#accepts} == 0 || "${kinds[1]}" == history ]] &&
        (( ! _ZSUGGESTION_NATIVE_REQUESTED || _ZSUGGESTION_NATIVE_REQUEST_FD >= 0 )); then
       return 0
     fi
@@ -1552,6 +1626,10 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       if (( _ZSUGGESTION_NATIVE_REQUEST_TICKS > 50 )); then
         _zsuggestion_native_cancel
         _zsuggestion_menu_publish
+      elif (( _ZSUGGESTION_NATIVE_REQUEST_TICKS == 10 && ! _ZSUGGESTION_MENU_ACTIVE &&
+              ${#_ZSUGGESTION_DAEMON_ACCEPTS} )); then
+        # Slow native completion: stop holding history back.
+        _zsuggestion_menu_publish
       fi
     fi
     if (( ! _ZSUGGESTION_FUZZY_ACTIVE && ! _ZSUGGESTION_NATIVE_REQUESTED )) &&
@@ -1563,6 +1641,9 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         _ZSUGGESTION_NATIVE_INFLIGHT_CURSOR=$_ZSUGGESTION_MENU_REQUEST_CURSOR
         _ZSUGGESTION_NATIVE_INFLIGHT_GENERATION=$_ZSUGGESTION_MENU_GENERATION
         _zsuggestion_call_native_completion zsuggestion-native-capture
+        # Without a capture to wait for, show whatever was held for it.
+        (( _ZSUGGESTION_NATIVE_REQUEST_FD < 0 && ${#_ZSUGGESTION_DAEMON_ACCEPTS} )) &&
+          _zsuggestion_menu_publish
       fi
     fi
     if (( ! _ZSUGGESTION_MENU_REQUEST_DIRTY )); then

@@ -218,6 +218,57 @@ print -r -- "${{(j:,:)_ZSUGGESTION_MENU_ACCEPTS}}"
     }
 
     #[test]
+    fn history_and_regular_rows_are_separate_lists() {
+        let Ok(zsh) = which_zsh() else { return };
+        let integration = zsh_integration(&Settings::default()).unwrap();
+        let start = integration.find("  _zsuggestion_menu_list() {").unwrap();
+        let end = integration.find("  _zsuggestion_menu_render() {").unwrap();
+        // rows KINDS INDEX: menu rows are named after their kind and position.
+        let script = format!(
+            r#"{helpers}
+rows() {{
+  _ZSUGGESTION_MENU_KINDS=(${{=1}}); _ZSUGGESTION_MENU_DISPLAYS=(${{=2}})
+}}
+list() {{ _ZSUGGESTION_MENU_INDEX=$1; _zsuggestion_menu_list; print -r -- "$reply" }}
+# move FROM_INDEX: selection after the rows change to the last two arguments.
+move() {{
+  _ZSUGGESTION_MENU_INDEX=$1
+  _zsuggestion_menu_history_selection
+  rows "$2" "$3"
+  _zsuggestion_menu_reselect "$REPLY"
+  print -r -- "$_ZSUGGESTION_MENU_INDEX"
+}}
+_ZSUGGESTION_FUZZY_ACTIVE=0
+rows 'option option history history' 'a b h1 h2'; list 2; list 3
+rows 'option' 'a'; list 1
+rows 'history' 'h1'; list 1
+rows '' ''; list 1
+_ZSUGGESTION_FUZZY_ACTIVE=1; rows 'command history' 'a h1'; list 2
+_ZSUGGESTION_FUZZY_ACTIVE=0
+print moves
+rows 'option option option history' 'a b c h1'; move 3 'option history' 'a h1'
+rows 'history history' 'h1 h2'; move 1 'option history history' 'a h1 h2'
+rows 'history history' 'h1 h2'; move 2 'option history history' 'a h1 h2'
+rows 'option history history' 'a h1 h2'; move 3 'option option history' 'a b h2'
+rows 'option history history' 'a h1 h2'; move 3 'option option history' 'a b h1'
+rows 'option history' 'a h1'; move 2 'option option' 'a b'
+"#,
+            helpers = &integration[start..end]
+        );
+        let output = std::process::Command::new(zsh)
+            .args(["-f", "-c", &script])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            // First row, last row, whether it is history, history row count.
+            "1 2 0 2\n3 4 1 2\n1 1 0 0\n1 1 1 1\n1 0 0 0\n1 2 0 0\nmoves\n\
+             1\n1\n3\n3\n3\n1\n"
+        );
+    }
+
+    #[test]
     fn zsh_syntax_check_matches_daemon() {
         let Ok(zsh) = which_zsh() else { return };
         let integration = zsh_integration(&Settings::default()).unwrap();
