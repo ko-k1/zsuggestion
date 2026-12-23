@@ -470,9 +470,10 @@ _zsuggestion_test_sync() {{
 }}
 zle -N _zsuggestion_test_dump_state
 zle -N _zsuggestion_test_sync
-bindkey '^X^D' _zsuggestion_test_dump_state
+# Not a sequence ending in ^D: on an empty line ZLE treats that as end of file.
+bindkey '^X^T' _zsuggestion_test_dump_state
 bindkey '^G' _zsuggestion_test_sync
-bindkey -M zsuggestion-fuzzy '^X^D' _zsuggestion_test_dump_state
+bindkey -M zsuggestion-fuzzy '^X^T' _zsuggestion_test_dump_state
 bindkey -M zsuggestion-fuzzy '^G' _zsuggestion_test_sync
 PROMPT='%# '
 "#,
@@ -524,7 +525,7 @@ fn dump_zle_state(server: &str, state_dump: &Path) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         Command::new("tmux")
-            .args(["-L", server, "send-keys", "-t", "test:0.0", "C-x", "C-d"])
+            .args(["-L", server, "send-keys", "-t", "test:0.0", "C-x", "C-t"])
             .status()
             .unwrap();
         for _ in 0..40 {
@@ -588,7 +589,7 @@ fn dump_zle_state_target(server: &str, target: &str, state_dump: &Path) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         Command::new("tmux")
-            .args(["-L", server, "send-keys", "-t", target, "C-x", "C-d"])
+            .args(["-L", server, "send-keys", "-t", target, "C-x", "C-t"])
             .status()
             .unwrap();
         for _ in 0..40 {
