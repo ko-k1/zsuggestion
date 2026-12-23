@@ -1570,25 +1570,28 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
 
   # Besides driving the handlers, the ticker keeps Ctrl-C working. When it
   # arrives while a handler runs, or right next to one, ZLE records it but acts
-  # on it only at the next key, unless a signal ends its wait for input. SIGCHLD
-  # does that and is otherwise harmless. The ticker therefore has to outlive
-  # every handler; when stopped, its own exit sends the last signal.
+  # on it only at the next key, unless a signal ends its wait for input. The
+  # ticker stays in the shell's process group, so it receives the Ctrl-C too and
+  # then sends a few SIGCHLD. It must not do so at other times: zsh loses output
+  # when a signal interrupts it while writing to the terminal. The ticker has to
+  # outlive every handler for this to work.
   _zsuggestion_menu_start_ticker() {
     (( _ZSUGGESTION_MENU_TICK_FD >= 0 )) && return 0
+    setopt localoptions nomonitor
     local fd
     exec {fd}< <(
-      if (( _ZSUGGESTION_HAS_ZSELECT )); then
-        while true; do
-          zselect -t 3
-          print -r -- tick || exit
-          kill -CHLD $$
-        done
-      else
-        while sleep 0.03; do
-          print -r -- tick || exit
-          kill -CHLD $$
-        done
-      fi
+      local wakes=0
+      trap 'wakes=10' INT
+      while
+        if (( _ZSUGGESTION_HAS_ZSELECT )); then
+          zselect -t 3 || true
+        else
+          sleep 0.03 || (( wakes ))
+        fi
+      do
+        print -r -- tick || exit
+        (( wakes > 0 && wakes-- )) && kill -CHLD $$
+      done
     )
     _ZSUGGESTION_MENU_TICK_FD="$fd"
     zle -F "$fd" _zsuggestion_menu_tick
