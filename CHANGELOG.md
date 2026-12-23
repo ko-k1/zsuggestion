@@ -33,6 +33,8 @@ headings that have no entries for a release.
 
 ### Fixed
 
+- Pasting while searching with `Ctrl-R` or `Space Space` adds the text to the
+  query. Previously the search closed and each pasted line ran immediately.
 - Subcommands, flags, and values from Zsh completion (for example branches and
   `--create` after `git switch `) are listed above directories and files again
   instead of below them.

@@ -1490,6 +1490,52 @@ fn history_search_ctrl_r() {
     session.wait_for_zle();
 }
 
+/// A command that leaves `marker` behind, so a test can tell whether it ran.
+fn marker_command(marker: &Path) -> String {
+    format!(
+        "print -r -- ran > {}",
+        shell_quote(marker.to_str().unwrap())
+    )
+}
+
+#[test]
+fn paste_into_search_extends_the_query() {
+    let session = ZleSession::new();
+    let first = session.temporary.path().join("pasted-first");
+    let second = session.temporary.path().join("pasted-second");
+    let paste = format!(
+        "\u{1b}[200~{}\n{}\n\u{1b}[201~",
+        marker_command(&first),
+        marker_command(&second)
+    );
+    let query = format!("{} {}", marker_command(&first), marker_command(&second));
+
+    for open_search in ["C-r", "Space Space"] {
+        for key in open_search.split(' ') {
+            session.send_keys(key);
+        }
+        session.dump_state();
+        assert_eq!(session.read_state_fields()[7], "1", "{open_search}");
+
+        session.send_keys_literal(&paste);
+        thread::sleep(Duration::from_millis(500));
+        assert!(
+            !first.exists() && !second.exists(),
+            "pasting into {open_search} search ran the pasted lines"
+        );
+        session.dump_state();
+        let fields = session.read_state_fields();
+        assert_eq!(
+            fields[7], "1",
+            "{open_search} paste left search: {fields:?}"
+        );
+        assert_eq!(fields[9], query, "{open_search}");
+
+        session.send_keys("C-c");
+        session.wait_for_zle();
+    }
+}
+
 #[test]
 fn command_and_file_previews() {
     let session = ZleSession::new();

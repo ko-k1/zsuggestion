@@ -1801,6 +1801,16 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     _zsuggestion_menu_refresh
   }
 
+  # Pasted text extends the search query. Line breaks become spaces, so a
+  # multi-line paste can neither leave search nor run anything.
+  _zsuggestion_fuzzy_paste() {
+    local pasted
+    zle .bracketed-paste pasted
+    pasted="${pasted//[[:cntrl:]]/ }"
+    _ZSUGGESTION_FUZZY_QUERY+="${pasted%"${pasted##*[^[:space:]]}"}"
+    _zsuggestion_fuzzy_refresh
+  }
+
   _zsuggestion_interrupt() {
     _zsuggestion_menu_clear 1
     POSTDISPLAY=""
@@ -2205,6 +2215,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   zle -N zsuggestion-space _zsuggestion_space
   zle -N backward-delete-char _zsuggestion_backward_delete
   zle -N bracketed-paste _zsuggestion_bracketed_paste
+  zle -N zsuggestion-fuzzy-paste _zsuggestion_fuzzy_paste
   zle -N zsuggestion-interrupt _zsuggestion_interrupt
   bindkey '__ZSUGGESTION_COMPLETION_KEY__' zsuggestion-complete
   bindkey '^N' zsuggestion-menu-down
@@ -2234,6 +2245,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   bindkey -M zsuggestion-fuzzy '^M' zsuggestion-fuzzy-execute
   bindkey -M zsuggestion-fuzzy '^C' zsuggestion-interrupt
   bindkey -M zsuggestion-fuzzy '^[' zsuggestion-escape
+  bindkey -M zsuggestion-fuzzy '^[[200~' zsuggestion-fuzzy-paste
   bindkey -M zsuggestion-fuzzy '^R' zsuggestion-history-search
 
   if [[ -n "${HISTFILE:-}" && -r "$HISTFILE" ]]; then
