@@ -460,15 +460,14 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   }
 
   _zsuggestion_menu_render() {
-    local index display description kind kind_label icon marker row fill ghost=""
+    local index display description kind kind_label icon row fill ghost=""
     local separator="·" ellipsis="…"
-    local selected_marker="▌ " history_icon="↺" command_icon="❯" native_icon="⇥"
+    local history_icon="↺" command_icon="❯" native_icon="⇥"
     local fuzzy_ghost_prefix="  → "
     local file_icon="·" directory_icon="▸" option_icon="-" subcommand_icon="›" value_icon="="
     if (( ! _ZSUGGESTION_UTF8_UI )); then
       separator="|"
       ellipsis="~"
-      selected_marker="| "
       history_icon="H"
       command_icon="$"
       native_icon="T"
@@ -520,21 +519,21 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
           compact_typed="${input[${#compact_head}+1,$cursor_position]}"
         fi
         # Start under the edited word; move left only as far as the row needs.
-        local compact_indent=$(( REPLY - 4 ))
-        local compact_max_indent=$(( ${COLUMNS:-80} - 1 - 4 - ${(m)#compact_display} ))
+        local compact_indent=$(( REPLY - 3 ))
+        local compact_max_indent=$(( ${COLUMNS:-80} - 1 - 3 - ${(m)#compact_display} ))
         (( compact_indent > compact_max_indent )) && compact_indent=$compact_max_indent
         (( compact_indent < 0 )) && compact_indent=0
         compact_width=$(( ${COLUMNS:-80} - 1 - compact_indent ))
         printf -v compact_padding '%*s' "$compact_indent" ""
-        if (( ${#compact_display} > compact_width - 4 )); then
+        if (( ${#compact_display} > compact_width - 3 )); then
           if (( ! _ZSUGGESTION_FUZZY_ACTIVE )) && [[ "$compact_display" == "$compact_typed"* ]]; then
             compact_completion="${compact_display[${#compact_typed}+1,-1]}"
           fi
           if [[ -n "$compact_completion" ]] &&
-             (( ${#compact_completion} <= compact_width - 6 )); then
+             (( ${#compact_completion} <= compact_width - 5 )); then
             compact_display="${ellipsis} ${compact_completion}"
           else
-            local compact_tail_width=$(( compact_width - 4 - ${#ellipsis} ))
+            local compact_tail_width=$(( compact_width - 3 - ${#ellipsis} ))
             local compact_tail_start=$(( ${#compact_display} - compact_tail_width + 1 ))
             compact_display="${ellipsis}${compact_display[$compact_tail_start,-1]}"
           fi
@@ -551,11 +550,10 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
           value) icon="$value_icon" ;;
           *) icon="." ;;
         esac
-        row="${selected_marker}${icon} ${compact_display}"
+        row=" ${icon} ${compact_display}"
         local compact_start=$(( ${#input} + ${#POSTDISPLAY} + 1 + compact_indent ))
         POSTDISPLAY+=$'\n'"${compact_padding}${row}"
         region_highlight+=("$compact_start $(( compact_start + ${#row} )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_SELECTED_TEXT__ memo=zsuggestion")
-        region_highlight+=("$compact_start $(( compact_start + 2 )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_ACCENT__,bold memo=zsuggestion")
       fi
       _ZSUGGESTION_MENU_OWNS_DISPLAY=1
       return 0
@@ -613,12 +611,12 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     (( description_width < 8 )) && description_width=8
     local title_width=$max_title
     (( title_width < 12 )) && title_width=12
-    if (( title_width + description_width + kind_width + 8 > box_width )); then
-      description_width=$(( box_width - title_width - kind_width - 8 ))
+    if (( title_width + description_width + kind_width + 7 > box_width )); then
+      description_width=$(( box_width - title_width - kind_width - 7 ))
       (( description_width < 12 )) && description_width=12
-      title_width=$(( box_width - description_width - kind_width - 8 ))
+      title_width=$(( box_width - description_width - kind_width - 7 ))
     fi
-    box_width=$(( title_width + description_width + kind_width + 8 ))
+    box_width=$(( title_width + description_width + kind_width + 7 ))
     local thumb="█" track="│"
     if (( ! _ZSUGGESTION_UTF8_UI )); then
       thumb='#'
@@ -632,9 +630,9 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       thumb_pos=$(( (_ZSUGGESTION_MENU_START - first) * (window_size - thumb_size) / (total - window_size) ))
     fi
 
-    # Rows start with a two-column marker and an icon, so shift left by four
+    # Rows start with a space, an icon, and a space, so shift left by three
     # columns to put candidate text exactly under the edited word.
-    local indent=$(( anchor_column - 4 ))
+    local indent=$(( anchor_column - 3 ))
     local max_indent=$(( ${COLUMNS:-80} - box_width - 1 ))
     (( indent > max_indent )) && indent=$max_indent
     (( indent < 0 )) && indent=0
@@ -692,26 +690,23 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         value) kind_label="Value" ;;
         *) kind_label="" ;;
       esac
-      marker="  "
-      (( index == _ZSUGGESTION_MENU_INDEX )) && marker="$selected_marker"
       scrollbar_char="$track"
       if (( thumb_size > 0 )); then
         local row_offset=$(( index - _ZSUGGESTION_MENU_START ))
         (( row_offset >= thumb_pos && row_offset < thumb_pos + thumb_size )) && scrollbar_char="$thumb"
       fi
-      printf -v row '%s%s %-*s %-*s %*s %s' \
-        "$marker" "$icon" "$title_width" "$display" \
+      printf -v row ' %s %-*s %-*s %*s %s' \
+        "$icon" "$title_width" "$display" \
         "$description_width" "$description" "$kind_width" "$kind_label" "$scrollbar_char"
 
       line_start=$(( ${#input} + ${#POSTDISPLAY} + 1 + indent ))
       POSTDISPLAY+=$'\n'"${padding}${row}"
       if (( index == _ZSUGGESTION_MENU_INDEX )); then
         region_highlight+=("$(( line_start )) $(( line_start + ${#row} - 1 )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_SELECTED_TEXT__ memo=zsuggestion")
-        region_highlight+=("$(( line_start )) $(( line_start + 2 )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_ACCENT__,bold memo=zsuggestion")
-        region_highlight+=("$(( line_start + 2 )) $(( line_start + 4 )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_ACCENT__ memo=zsuggestion")
+        region_highlight+=("$(( line_start )) $(( line_start + 3 )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_ACCENT__ memo=zsuggestion")
       else
         region_highlight+=("$(( line_start )) $(( line_start + ${#row} - 1 )) fg=__ZSUGGESTION_UI_TEXT__ memo=zsuggestion")
-        region_highlight+=("$(( line_start )) $(( line_start + 4 )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
+        region_highlight+=("$(( line_start )) $(( line_start + 3 )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
       fi
       local rail_attrs="fg=__ZSUGGESTION_UI_MUTED__"
       [[ "$scrollbar_char" == "$thumb" ]] && rail_attrs="fg=__ZSUGGESTION_UI_SELECTED_TEXT__"
@@ -722,12 +717,12 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       (( match_length > title_width )) && match_length=$title_width
       if (( match_length > 0 )); then
         if (( index == _ZSUGGESTION_MENU_INDEX )); then
-          region_highlight+=("$(( line_start + 4 )) $(( line_start + 4 + match_length )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_SELECTED_TEXT__,bold memo=zsuggestion")
+          region_highlight+=("$(( line_start + 3 )) $(( line_start + 3 + match_length )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_SELECTED_TEXT__,bold memo=zsuggestion")
         else
-          region_highlight+=("$(( line_start + 4 )) $(( line_start + 4 + match_length )) fg=__ZSUGGESTION_UI_SELECTED_TEXT__,bold memo=zsuggestion")
+          region_highlight+=("$(( line_start + 3 )) $(( line_start + 3 + match_length )) fg=__ZSUGGESTION_UI_SELECTED_TEXT__,bold memo=zsuggestion")
         fi
       fi
-      local description_start=$(( line_start + 5 + title_width ))
+      local description_start=$(( line_start + 4 + title_width ))
       if (( index == _ZSUGGESTION_MENU_INDEX )); then
         region_highlight+=("$description_start $(( description_start + description_width )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_SELECTED_SOURCE__ memo=zsuggestion")
       else

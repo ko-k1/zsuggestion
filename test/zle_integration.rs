@@ -802,6 +802,52 @@ fn path_menu_arrow_keys_and_escape() {
 }
 
 #[test]
+fn rows_have_no_left_bar_and_line_up_with_the_edited_word() {
+    let session = ZleSession::new();
+    let wait_for_rows = |minimum: usize| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let capture = session.capture_pane(false);
+            let rows: Vec<String> = capture
+                .lines()
+                .filter(|line| line.contains(" ▸ "))
+                .map(str::to_owned)
+                .collect();
+            if rows.len() >= minimum {
+                return rows;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "directory rows were absent:\n{capture}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let assert_rows = |rows: &[String]| {
+        let edited_column = cursor_x(&session.server, "test:0.0");
+        for row in rows {
+            assert!(!row.contains('▌'), "a row had a bar on its left: {row:?}");
+            let icon_column = row.chars().position(|c| c == '▸').unwrap();
+            assert_eq!(
+                icon_column + 2,
+                edited_column,
+                "candidate text was not under the edited word: {row:?}"
+            );
+        }
+    };
+
+    session.send_keys_literal("cd ");
+    assert_rows(&wait_for_rows(2));
+
+    // A narrow terminal shows only the selected row.
+    session.clear_line();
+    session.resize_pane(36, 24);
+    session.send_keys_literal("cd ");
+    let rows = wait_for_rows(1);
+    assert_rows(&rows[rows.len() - 1..]);
+}
+
+#[test]
 fn history_is_bottom_tier() {
     let session = ZleSession::new();
 
@@ -1998,8 +2044,12 @@ fn ascii_non_utf8_fallback_menu() {
         thread::sleep(Duration::from_millis(50));
     }
     assert!(
-        ascii_capture.contains("Cmd") && ascii_capture.contains("| $"),
+        ascii_capture.contains("Cmd") && ascii_capture.contains(" $ zsuggestion"),
         "ASCII fallback menu was absent:\n{ascii_capture}"
+    );
+    assert!(
+        !ascii_capture.contains("| $"),
+        "the selected row still had a bar on its left:\n{ascii_capture}"
     );
     assert!(
         !ascii_capture.contains("<e2>") && !ascii_capture.contains('╭'),
