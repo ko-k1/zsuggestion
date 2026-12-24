@@ -888,6 +888,22 @@ functions[$1]="_test_hold $1; ${{functions[$1]}}"
 }
 
 #[test]
+fn keys_are_handled_when_the_terminal_does_not_answer() {
+    let session = ZleSession::new();
+    // The terminal answered before, so the frontend asks at every prompt. Leave
+    // the question out, as if the answer got lost.
+    session.run_line(
+        "functions[_zsuggestion_measure_prompt]=${functions[_zsuggestion_measure_prompt]/print -rn -- *tty/:}",
+    );
+    session.send_keys("Enter");
+    assert!(
+        session.handles_keys_within(Duration::from_secs(2)),
+        "steady typing held back all keys:\n{}",
+        session.capture()
+    );
+}
+
+#[test]
 fn cancelled_text_does_not_return_on_the_next_line() {
     let session = ZleSession::new();
     let asked = session.path("asked");

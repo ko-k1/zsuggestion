@@ -8,13 +8,17 @@ _zsuggestion_measure_prompt() {
   (( __ZSUGGESTION_UI_MEASURE_PROMPT__ && _ZSUGGESTION_PROMPT_QUERY )) || return 0
   [[ -z "$BUFFER" && "${TERM:-dumb}" != dumb && -w /dev/tty ]] || return 0
   local reply="" char col
+  local -F deadline left
   if [[ -z "$_ZSUGGESTION_PROMPT_TIMEOUT" ]]; then
     _ZSUGGESTION_PROMPT_TIMEOUT=0.2
     [[ -n "${SSH_CONNECTION:-}" ]] && _ZSUGGESTION_PROMPT_TIMEOUT=0.5
   fi
   zle -R
   print -rn -- $'\e[6n' 2>/dev/null >/dev/tty || return 0
-  while read -rs -k 1 -t "$_ZSUGGESTION_PROMPT_TIMEOUT" char; do
+  # The limit covers the whole wait: if it started over with every key, a lost
+  # answer would hold back all keys until typing pauses.
+  deadline=$(( EPOCHREALTIME + _ZSUGGESTION_PROMPT_TIMEOUT ))
+  while (( (left = deadline - EPOCHREALTIME) > 0 )) && read -rs -k 1 -t "$left" char; do
     reply+="$char"
     [[ "$char" == R && "$reply" == *$'\e['<->';'<->R ]] && break
   done

@@ -424,24 +424,25 @@ impl Pane {
     }
 
     /// Waits until the line editor handles keys.
-    ///
-    /// Pauses between key presses: when the terminal does not report the cursor
-    /// position, the frontend handles no keys until none arrive for 0.2 s.
     pub fn wait_for_zle(&self) {
-        let _ = fs::remove_file(&self.sync_file);
-        let ready = poll(PATIENCE, Duration::ZERO, || {
-            self.send_keys("C-g");
-            poll(
-                Duration::from_millis(300),
-                Duration::from_millis(10),
-                || self.sync_file.exists().then_some(()),
-            )
-        });
         assert!(
-            ready.is_some(),
+            self.handles_keys_within(PATIENCE),
             "ZLE did not become ready:\n{}",
             self.capture()
         );
+    }
+
+    /// Whether the line editor handles a key within `limit` while one arrives
+    /// every 50 ms.
+    pub fn handles_keys_within(&self, limit: Duration) -> bool {
+        let _ = fs::remove_file(&self.sync_file);
+        poll(limit, Duration::ZERO, || {
+            self.send_keys("C-g");
+            poll(Duration::from_millis(50), Duration::from_millis(10), || {
+                self.sync_file.exists().then_some(())
+            })
+        })
+        .is_some()
     }
 
     /// The text on the screen.
