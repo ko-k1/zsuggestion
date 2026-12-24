@@ -83,7 +83,10 @@ _zsuggestion_native_tick() {
   if (( ! _ZSUGGESTION_FUZZY_ACTIVE && ! _ZSUGGESTION_NATIVE_REQUESTED )) &&
      [[ -n "$_ZSUGGESTION_MENU_REQUEST_BUFFER" ]]; then
     (( _ZSUGGESTION_NATIVE_START_TICKS++ ))
-    if (( _ZSUGGESTION_NATIVE_START_TICKS >= 2 )) && (( $+functions[_main_complete] )); then
+    # Wait for the daemon first, but not for long: it names the words that were
+    # used before, which the capture keeps beyond the row limit.
+    if (( _ZSUGGESTION_NATIVE_START_TICKS >= (_ZSUGGESTION_MENU_REQUEST_FD >= 0 ? 10 : 2) &&
+          $+functions[_main_complete] )); then
       _ZSUGGESTION_NATIVE_REQUESTED=1
       _ZSUGGESTION_NATIVE_INFLIGHT_BUFFER="$_ZSUGGESTION_MENU_REQUEST_BUFFER"
       _ZSUGGESTION_NATIVE_INFLIGHT_CURSOR=$_ZSUGGESTION_MENU_REQUEST_CURSOR

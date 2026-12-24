@@ -358,6 +358,8 @@ fn used_subcommands_lead_native_rows() {
     let session = ZleSession::new();
     // Zsh lists this one far behind the rows that the menu takes from it.
     session.record_command("zsuggestion-many-fixture task-140");
+    // Also when the daemon, which knows what was used, needs a while to answer.
+    session.wrap_zsuggestion("[ \"$1\" = complete ] && sleep 0.12");
     session.send_keys_literal("zsuggestion-many-fixture ");
     session.wait_for_pane_contains("task-001");
     let state = session.state();

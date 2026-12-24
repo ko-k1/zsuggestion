@@ -97,6 +97,9 @@ headings that have no entries for a release.
   or the cancelled text came back on the new line, most often over SSH.
 - Keys are no longer held back at a new prompt until you pause typing when the
   terminal does not report its cursor position.
+- The subcommands, flags, and values you used most recently lead a long list from
+  Zsh completion also when the daemon answers slowly. Previously they could be
+  missing on a busy machine.
 - History no longer stays hidden until slow Zsh completion finishes when the
   history lookup itself takes longer than about 300 ms.
 - Subcommands, flags, and values from Zsh completion (for example branches and
