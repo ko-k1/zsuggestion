@@ -60,21 +60,13 @@ _zsuggestion_menu_query() {
   _zsuggestion_alias_args "$BUFFER"
   alias_args=("${reply[@]}")
   _ZSUGGESTION_MENU_BUFFER="$BUFFER"
-  _ZSUGGESTION_MENU_ACCEPTS=()
-  _ZSUGGESTION_MENU_DISPLAYS=()
-  _ZSUGGESTION_MENU_DESCRIPTIONS=()
-  _ZSUGGESTION_MENU_KINDS=()
-  _ZSUGGESTION_MENU_SOURCES=()
+  _zsuggestion_rows_clear MENU
   while IFS= read -r -d '' accept &&
         IFS= read -r -d '' display &&
         IFS= read -r -d '' description &&
         IFS= read -r -d '' kind &&
         IFS= read -r -d '' source; do
-    _ZSUGGESTION_MENU_ACCEPTS+=("$accept")
-    _ZSUGGESTION_MENU_DISPLAYS+=("$display")
-    _ZSUGGESTION_MENU_DESCRIPTIONS+=("$description")
-    _ZSUGGESTION_MENU_KINDS+=("$kind")
-    _ZSUGGESTION_MENU_SOURCES+=("$source")
+    _zsuggestion_rows_add "$accept" "$display" "$description" "$kind" "$source"
   done < <(print -rn -- "$BUFFER" | command zsuggestion complete \
     --stdin \
     --cursor "$cursor_byte" \
@@ -104,16 +96,43 @@ _zsuggestion_menu_schedule() {
   _ZSUGGESTION_NATIVE_REQUESTED=0
   _ZSUGGESTION_NATIVE_START_TICKS=0
   _zsuggestion_menu_start_ticker
-  _ZSUGGESTION_DAEMON_ACCEPTS=()
-  _ZSUGGESTION_DAEMON_DISPLAYS=()
-  _ZSUGGESTION_DAEMON_DESCRIPTIONS=()
-  _ZSUGGESTION_DAEMON_KINDS=()
-  _ZSUGGESTION_DAEMON_SOURCES=()
   _ZSUGGESTION_USED_WORDS=()
-  _ZSUGGESTION_NATIVE_ACCEPTS=()
-  _ZSUGGESTION_NATIVE_DISPLAYS=()
-  _ZSUGGESTION_NATIVE_DESCRIPTIONS=()
-  _ZSUGGESTION_NATIVE_KINDS=()
+  _zsuggestion_rows_clear DAEMON NATIVE
+}
+
+# Asks the daemon for the rows of the latest line without waiting for them:
+# _zsuggestion_menu_request_ready receives the answer.
+_zsuggestion_menu_send_request() {
+  local fd buffer="$_ZSUGGESTION_MENU_REQUEST_BUFFER" cwd="$_ZSUGGESTION_MENU_REQUEST_CWD"
+  local cursor="$_ZSUGGESTION_MENU_REQUEST_CURSOR" reply
+  local -a alias_args
+  _ZSUGGESTION_MENU_REQUEST_DIRTY=0
+  # History search lists recent commands before anything is typed.
+  [[ -n "$buffer" ]] || (( _ZSUGGESTION_FUZZY_ACTIVE )) || return 0
+
+  _zsuggestion_menu_cancel_query
+  _ZSUGGESTION_MENU_INFLIGHT_BUFFER="$buffer"
+  _ZSUGGESTION_MENU_INFLIGHT_CURSOR=$cursor
+  _ZSUGGESTION_MENU_INFLIGHT_GENERATION=$_ZSUGGESTION_MENU_GENERATION
+  if (( _ZSUGGESTION_FUZZY_ACTIVE )); then
+    exec {fd}< <(command zsuggestion fuzzy \
+      --query "$_ZSUGGESTION_FUZZY_QUERY" \
+      --scope "$_ZSUGGESTION_FUZZY_SCOPE" \
+      --cwd "$cwd" \
+      --format zsh-v4 2>/dev/null)
+  else
+    _zsuggestion_alias_args "$buffer"
+    alias_args=("${reply[@]}")
+    exec {fd}< <(print -rn -- "$buffer" | command zsuggestion complete \
+      --stdin \
+      --cursor "$cursor" \
+      --cwd "$cwd" \
+      "${alias_args[@]}" \
+      --format zsh-v4 2>/dev/null)
+  fi
+  _ZSUGGESTION_MENU_REQUEST_FD="$fd"
+  zle -F "$fd" _zsuggestion_menu_request_ready
+  _zsuggestion_menu_idle_stop
 }
 
 _zsuggestion_menu_request_ready() {
@@ -157,21 +176,14 @@ _zsuggestion_menu_request_ready() {
 
   _ZSUGGESTION_MENU_REQUEST_FD=-1
   _ZSUGGESTION_FUZZY_SETTLED=$_ZSUGGESTION_FUZZY_ACTIVE
-  _ZSUGGESTION_DAEMON_ACCEPTS=("${accepts[@]}")
-  _ZSUGGESTION_DAEMON_DISPLAYS=("${displays[@]}")
-  _ZSUGGESTION_DAEMON_DESCRIPTIONS=("${descriptions[@]}")
-  _ZSUGGESTION_DAEMON_KINDS=("${kinds[@]}")
-  _ZSUGGESTION_DAEMON_SOURCES=("${sources[@]}")
+  _zsuggestion_rows_set DAEMON
   _ZSUGGESTION_USED_WORDS=()
   [[ -n "$used" ]] && _ZSUGGESTION_USED_WORDS=("${(@s: :)used}")
   (( any_pending )) && _ZSUGGESTION_MENU_REFRESH_TICKS=5 || _ZSUGGESTION_MENU_REFRESH_TICKS=0
   (( _ZSUGGESTION_MENU_REFRESH_TICKS > 0 )) && _zsuggestion_menu_start_ticker
   if (( ! _ZSUGGESTION_FUZZY_ACTIVE && ${#accepts} == 0 &&
         ! _ZSUGGESTION_MENU_ACTIVE )); then
-    _ZSUGGESTION_NATIVE_ACCEPTS=()
-    _ZSUGGESTION_NATIVE_DISPLAYS=()
-    _ZSUGGESTION_NATIVE_DESCRIPTIONS=()
-    _ZSUGGESTION_NATIVE_KINDS=()
+    _zsuggestion_rows_clear NATIVE
     return 0
   fi
   # The daemon has no regular rows, but native completion may still supply

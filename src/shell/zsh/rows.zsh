@@ -1,6 +1,34 @@
 # The rows of the menu: their order, duplicates, and the selected one. Nothing
 # here needs the line editor, so tests can call it from a plain script.
 
+# Empties the lists $@: MENU, DAEMON, or NATIVE.
+_zsuggestion_rows_clear() {
+  local list
+  local -a accepts displays descriptions kinds sources
+  for list in "$@"; do
+    _zsuggestion_rows_set "$list"
+  done
+}
+
+# Replaces the list $1 with the arrays accepts, displays, descriptions, kinds,
+# and sources of the caller. Native rows have no sources: it is always native.
+_zsuggestion_rows_set() {
+  set -A "_ZSUGGESTION_${1}_ACCEPTS" "${accepts[@]}"
+  set -A "_ZSUGGESTION_${1}_DISPLAYS" "${displays[@]}"
+  set -A "_ZSUGGESTION_${1}_DESCRIPTIONS" "${descriptions[@]}"
+  set -A "_ZSUGGESTION_${1}_KINDS" "${kinds[@]}"
+  [[ "$1" == NATIVE ]] || set -A "_ZSUGGESTION_${1}_SOURCES" "${sources[@]}"
+}
+
+# Adds a row to the menu: accept, display, description, kind, and source.
+_zsuggestion_rows_add() {
+  _ZSUGGESTION_MENU_ACCEPTS+=("$1")
+  _ZSUGGESTION_MENU_DISPLAYS+=("$2")
+  _ZSUGGESTION_MENU_DESCRIPTIONS+=("$3")
+  _ZSUGGESTION_MENU_KINDS+=("$4")
+  _ZSUGGESTION_MENU_SOURCES+=("$5")
+}
+
 # Call after the user moves the selection. Remembers the row they moved to,
 # and nothing while the first row is only selected by default.
 _zsuggestion_menu_pick() {
@@ -115,53 +143,29 @@ _zsuggestion_menu_dedup_key() {
   (( $2 )) && REPLY="${REPLY%%/##}"
 }
 
-# Stable insertion sort of the menu rows by _zsuggestion_candidate_rank, and
-# for commands, options, subcommands, and values also by their use.
+# Sorts the menu rows by _zsuggestion_candidate_rank, and commands, options,
+# subcommands, and values also by their use. Equal rows keep their order.
 _zsuggestion_menu_sort() {
-  if (( ${#_ZSUGGESTION_MENU_ACCEPTS} > 1 )); then
-    local -a ranks perm sorted_accepts sorted_displays sorted_descriptions sorted_kinds sorted_sources
-    integer rank_index inner_index moving moving_rank other other_rank
-    ranks=()
-    for (( rank_index = 1; rank_index <= ${#_ZSUGGESTION_MENU_KINDS}; rank_index++ )); do
-      _zsuggestion_candidate_rank \
-        "${_ZSUGGESTION_MENU_KINDS[$rank_index]}" \
-        "${_ZSUGGESTION_MENU_SOURCES[$rank_index]}"
-      moving_rank=$(( REPLY * 1000 ))
-      if (( moving_rank <= 1000 )); then
-        _zsuggestion_used_rank "${_ZSUGGESTION_MENU_DISPLAYS[$rank_index]}"
-        (( moving_rank += REPLY ))
-      fi
-      ranks+=("$moving_rank")
-    done
-    perm=()
-    for (( rank_index = 1; rank_index <= ${#ranks}; rank_index++ )); do
-      perm+=("$rank_index")
-    done
-    for (( rank_index = 2; rank_index <= ${#perm}; rank_index++ )); do
-      moving="${perm[$rank_index]}"
-      moving_rank="${ranks[$moving]}"
-      for (( inner_index = rank_index - 1; inner_index >= 1; inner_index-- )); do
-        other="${perm[$inner_index]}"
-        other_rank="${ranks[$other]}"
-        (( other_rank <= moving_rank )) && break
-        perm[inner_index+1]="$other"
-      done
-      perm[inner_index+1]="$moving"
-    done
-    for (( rank_index = 1; rank_index <= ${#perm}; rank_index++ )); do
-      other="${perm[$rank_index]}"
-      sorted_accepts+=("${_ZSUGGESTION_MENU_ACCEPTS[$other]}")
-      sorted_displays+=("${_ZSUGGESTION_MENU_DISPLAYS[$other]}")
-      sorted_descriptions+=("${_ZSUGGESTION_MENU_DESCRIPTIONS[$other]}")
-      sorted_kinds+=("${_ZSUGGESTION_MENU_KINDS[$other]}")
-      sorted_sources+=("${_ZSUGGESTION_MENU_SOURCES[$other]}")
-    done
-    _ZSUGGESTION_MENU_ACCEPTS=("${sorted_accepts[@]}")
-    _ZSUGGESTION_MENU_DISPLAYS=("${sorted_displays[@]}")
-    _ZSUGGESTION_MENU_DESCRIPTIONS=("${sorted_descriptions[@]}")
-    _ZSUGGESTION_MENU_KINDS=("${sorted_kinds[@]}")
-    _ZSUGGESTION_MENU_SOURCES=("${sorted_sources[@]}")
-  fi
+  (( ${#_ZSUGGESTION_MENU_ACCEPTS} > 1 )) || return 0
+  local -a order accepts displays descriptions kinds sources
+  integer index rank
+  for (( index = 1; index <= ${#_ZSUGGESTION_MENU_KINDS}; index++ )); do
+    _zsuggestion_candidate_rank "${_ZSUGGESTION_MENU_KINDS[$index]}"
+    rank=$(( REPLY * 1000 ))
+    if (( rank <= 1000 )); then
+      _zsuggestion_used_rank "${_ZSUGGESTION_MENU_DISPLAYS[$index]}"
+      (( rank += REPLY ))
+    fi
+    order+=("${rank}:${index}")
+  done
+  for index in "${(@)${(@on)order}#*:}"; do
+    accepts+=("${_ZSUGGESTION_MENU_ACCEPTS[$index]}")
+    displays+=("${_ZSUGGESTION_MENU_DISPLAYS[$index]}")
+    descriptions+=("${_ZSUGGESTION_MENU_DESCRIPTIONS[$index]}")
+    kinds+=("${_ZSUGGESTION_MENU_KINDS[$index]}")
+    sources+=("${_ZSUGGESTION_MENU_SOURCES[$index]}")
+  done
+  _zsuggestion_rows_set MENU
 }
 
 # Appends native candidates to the menu rows within the $1 row budget.
@@ -206,10 +210,8 @@ _zsuggestion_menu_merge_native() {
       _zsuggestion_used_rank "$display"
       (( REPLY < 999 )) || continue
     fi
-    _ZSUGGESTION_MENU_ACCEPTS+=("${_ZSUGGESTION_NATIVE_ACCEPTS[$index]}")
-    _ZSUGGESTION_MENU_DISPLAYS+=("$display")
-    _ZSUGGESTION_MENU_DESCRIPTIONS+=("${_ZSUGGESTION_NATIVE_DESCRIPTIONS[$index]}")
-    _ZSUGGESTION_MENU_KINDS+=("${_ZSUGGESTION_NATIVE_KINDS[$index]:-native}")
-    _ZSUGGESTION_MENU_SOURCES+=("native")
+    _zsuggestion_rows_add "${_ZSUGGESTION_NATIVE_ACCEPTS[$index]}" "$display" \
+      "${_ZSUGGESTION_NATIVE_DESCRIPTIONS[$index]}" \
+      "${_ZSUGGESTION_NATIVE_KINDS[$index]:-native}" native
   done
 }

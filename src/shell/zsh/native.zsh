@@ -60,6 +60,37 @@ _zsuggestion_native_capture() {
   }
 }
 
+# Starts native completion once typing rests for a moment. Shows the rows of the
+# daemon if it is slow, and gives up on it if it takes too long.
+_zsuggestion_native_tick() {
+  if (( _ZSUGGESTION_NATIVE_REQUEST_FD >= 0 )); then
+    (( _ZSUGGESTION_NATIVE_REQUEST_TICKS++ ))
+    if (( _ZSUGGESTION_NATIVE_REQUEST_TICKS > 50 )); then
+      _zsuggestion_native_cancel
+      _zsuggestion_menu_publish
+    elif (( _ZSUGGESTION_NATIVE_REQUEST_TICKS >= 10 && ! _ZSUGGESTION_MENU_ACTIVE &&
+            ${#_ZSUGGESTION_DAEMON_ACCEPTS} )); then
+      # Slow native completion: stop holding history back, also when it only
+      # arrives after this point.
+      _zsuggestion_menu_publish
+    fi
+  fi
+  if (( ! _ZSUGGESTION_FUZZY_ACTIVE && ! _ZSUGGESTION_NATIVE_REQUESTED )) &&
+     [[ -n "$_ZSUGGESTION_MENU_REQUEST_BUFFER" ]]; then
+    (( _ZSUGGESTION_NATIVE_START_TICKS++ ))
+    if (( _ZSUGGESTION_NATIVE_START_TICKS >= 2 )) && (( $+functions[_main_complete] )); then
+      _ZSUGGESTION_NATIVE_REQUESTED=1
+      _ZSUGGESTION_NATIVE_INFLIGHT_BUFFER="$_ZSUGGESTION_MENU_REQUEST_BUFFER"
+      _ZSUGGESTION_NATIVE_INFLIGHT_CURSOR=$_ZSUGGESTION_MENU_REQUEST_CURSOR
+      _ZSUGGESTION_NATIVE_INFLIGHT_GENERATION=$_ZSUGGESTION_MENU_GENERATION
+      _zsuggestion_native_capture
+      # Without a capture to wait for, show whatever was held for it.
+      (( _ZSUGGESTION_NATIVE_REQUEST_FD < 0 && ${#_ZSUGGESTION_DAEMON_ACCEPTS} )) &&
+        _zsuggestion_menu_publish
+    fi
+  fi
+}
+
 _zsuggestion_native_request_ready() {
   local fd="$1" accept display description kind
   local -a accepts displays descriptions kinds
@@ -95,10 +126,7 @@ _zsuggestion_native_request_ready() {
   _ZSUGGESTION_NATIVE_REQUEST_PID=-1
   _ZSUGGESTION_NATIVE_REQUEST_TICKS=0
 
-  _ZSUGGESTION_NATIVE_ACCEPTS=("${accepts[@]}")
-  _ZSUGGESTION_NATIVE_DISPLAYS=("${displays[@]}")
-  _ZSUGGESTION_NATIVE_DESCRIPTIONS=("${descriptions[@]}")
-  _ZSUGGESTION_NATIVE_KINDS=("${kinds[@]}")
+  _zsuggestion_rows_set NATIVE
   _zsuggestion_menu_publish
 }
 

@@ -51,6 +51,42 @@ _zsuggestion_preview_consider() {
   fi
 }
 
+# Starts the preview that is wanted once the selection rests for a moment, and
+# gives up on one that takes too long.
+_zsuggestion_preview_tick() {
+  [[ -n "$_ZSUGGESTION_PREVIEW_PATH" || -n "$_ZSUGGESTION_PREVIEW_COMMAND" ]] || return 0
+  (( _ZSUGGESTION_PREVIEW_TICKS++ ))
+  if (( _ZSUGGESTION_PREVIEW_FD < 0 && _ZSUGGESTION_PREVIEW_TICKS >= 2 )); then
+    local fd target="$_ZSUGGESTION_PREVIEW_TARGET"
+    # Emit everything at once: the handler reads to EOF, so output that
+    # trickled in would block ZLE until the preview command finished.
+    exec {fd}< <(
+      local output
+      if [[ -n "$_ZSUGGESTION_PREVIEW_COMMAND" ]]; then
+        output="$(command zsuggestion preview-command \
+          --line "$_ZSUGGESTION_PREVIEW_COMMAND" \
+          --cwd "$PWD" 2>/dev/null)"
+      else
+        output="$(command zsuggestion preview-file \
+          --path "$_ZSUGGESTION_PREVIEW_PATH" \
+          --cwd "$PWD" 2>/dev/null)"
+      fi
+      print -rn -- "$target"$'\0'"$output"
+    )
+    _ZSUGGESTION_PREVIEW_FD="$fd"
+    _ZSUGGESTION_PREVIEW_PID=$!
+    _ZSUGGESTION_PREVIEW_TICKS=0
+    zle -F "$fd" _zsuggestion_preview_ready
+  elif (( _ZSUGGESTION_PREVIEW_FD >= 0 && _ZSUGGESTION_PREVIEW_TICKS > 34 )); then
+    _zsuggestion_preview_cancel
+    _ZSUGGESTION_PREVIEW_PATH=""
+    _ZSUGGESTION_PREVIEW_COMMAND=""
+    _ZSUGGESTION_PREVIEW_LINES=("Preview timed out")
+    _ZSUGGESTION_PREVIEW_STYLES=("")
+    zle -R
+  fi
+}
+
 _zsuggestion_preview_ready() {
   local fd="$1" line style response_target
   local styled=$(( ${#_ZSUGGESTION_PREVIEW_COMMAND} > 0 ))

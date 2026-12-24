@@ -16,20 +16,7 @@ _zsuggestion_menu_clear() {
   _zsuggestion_fuzzy_reset
   _zsuggestion_preview_clear
   (( preserve_buffer )) || _ZSUGGESTION_MENU_BUFFER=""
-  _ZSUGGESTION_MENU_ACCEPTS=()
-  _ZSUGGESTION_MENU_DISPLAYS=()
-  _ZSUGGESTION_MENU_DESCRIPTIONS=()
-  _ZSUGGESTION_MENU_KINDS=()
-  _ZSUGGESTION_MENU_SOURCES=()
-  _ZSUGGESTION_DAEMON_ACCEPTS=()
-  _ZSUGGESTION_DAEMON_DISPLAYS=()
-  _ZSUGGESTION_DAEMON_DESCRIPTIONS=()
-  _ZSUGGESTION_DAEMON_KINDS=()
-  _ZSUGGESTION_DAEMON_SOURCES=()
-  _ZSUGGESTION_NATIVE_ACCEPTS=()
-  _ZSUGGESTION_NATIVE_DISPLAYS=()
-  _ZSUGGESTION_NATIVE_DESCRIPTIONS=()
-  _ZSUGGESTION_NATIVE_KINDS=()
+  _zsuggestion_rows_clear MENU DAEMON NATIVE
   if (( _ZSUGGESTION_MENU_OWNS_DISPLAY )); then
     POSTDISPLAY=""
     region_highlight=( "${(@)region_highlight:#*memo=zsuggestion*}" )
@@ -100,11 +87,7 @@ _zsuggestion_menu_refresh() {
   # When only history still matches, wait for new results instead of putting it
   # first for a moment, unless the user was already on a history row.
   if (( ${#displays} )) && [[ "$selected_kind" == history || "${kinds[1]}" != history ]]; then
-    _ZSUGGESTION_MENU_ACCEPTS=("${accepts[@]}")
-    _ZSUGGESTION_MENU_DISPLAYS=("${displays[@]}")
-    _ZSUGGESTION_MENU_DESCRIPTIONS=("${descriptions[@]}")
-    _ZSUGGESTION_MENU_KINDS=("${kinds[@]}")
-    _ZSUGGESTION_MENU_SOURCES=("${sources[@]}")
+    _zsuggestion_rows_set MENU
     _zsuggestion_menu_reselect
     # Keep the current viewport; render re-clamps it around the selection
     # so a refresh never makes the visible window jump.
@@ -126,20 +109,14 @@ _zsuggestion_menu_publish() {
   # Commands, structured, filesystem, and history each get their own
   # candidate budget; native results get a separate budget.
   local limit=$(( __ZSUGGESTION_COMPLETION_MAX_CANDIDATES__ * 4 + __ZSUGGESTION_NATIVE_LIMIT__ ))
-  _ZSUGGESTION_MENU_ACCEPTS=()
-  _ZSUGGESTION_MENU_DISPLAYS=()
-  _ZSUGGESTION_MENU_DESCRIPTIONS=()
-  _ZSUGGESTION_MENU_KINDS=()
-  _ZSUGGESTION_MENU_SOURCES=()
+  _zsuggestion_rows_clear MENU
 
   for (( index = 1; index <= ${#_ZSUGGESTION_DAEMON_ACCEPTS}; index++ )); do
     display="${_ZSUGGESTION_DAEMON_DISPLAYS[$index]}"
     [[ -n "$display" ]] && (( ! ${_ZSUGGESTION_MENU_DISPLAYS[(Ie)$display]} )) || continue
-    _ZSUGGESTION_MENU_ACCEPTS+=("${_ZSUGGESTION_DAEMON_ACCEPTS[$index]}")
-    _ZSUGGESTION_MENU_DISPLAYS+=("$display")
-    _ZSUGGESTION_MENU_DESCRIPTIONS+=("${_ZSUGGESTION_DAEMON_DESCRIPTIONS[$index]}")
-    _ZSUGGESTION_MENU_KINDS+=("${_ZSUGGESTION_DAEMON_KINDS[$index]}")
-    _ZSUGGESTION_MENU_SOURCES+=("${_ZSUGGESTION_DAEMON_SOURCES[$index]}")
+    _zsuggestion_rows_add "${_ZSUGGESTION_DAEMON_ACCEPTS[$index]}" "$display" \
+      "${_ZSUGGESTION_DAEMON_DESCRIPTIONS[$index]}" \
+      "${_ZSUGGESTION_DAEMON_KINDS[$index]}" "${_ZSUGGESTION_DAEMON_SOURCES[$index]}"
     (( ${#_ZSUGGESTION_MENU_ACCEPTS} >= limit )) && break
   done
 
