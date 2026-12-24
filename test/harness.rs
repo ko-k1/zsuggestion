@@ -341,7 +341,9 @@ _zsuggestion_test_dump_state() {{
     "${{(j:;:)_ZSUGGESTION_MENU_SOURCES}}"
     "$_ZSUGGESTION_PREVIEW_PATH ${{(j:;:)_ZSUGGESTION_PREVIEW_LINES}}" "$_ZSUGGESTION_DUMP_SEQ"
   )
-  print -r -- "${{(j:|:)fields}}" > {state_dump}.new && command mv -f {state_dump}.new {state_dump}
+  # Zsh itself writes the file, in one go: a program such as mv would own the
+  # terminal, and swallow a Ctrl-C that a test sends as soon as the file is there.
+  print -r -- "${{(j:|:)fields}}" >| {state_dump}
 }}
 _zsuggestion_test_sync() {{
   : > {sync_file}
