@@ -41,9 +41,8 @@ responsive.
 
 ## Principles
 
-- Commands, flags, subcommands, values, and filesystem matches share the
-  regular suggestion list, with commands listed first; history is a separate
-  list after it.
+- Commands, flags, subcommands, values, filesystem matches, and history share
+  one list, with commands listed first and history last.
 - Candidate providers retain their order within the regular tier, and history
   never outranks a regular suggestion or crowds one out.
 - The menu appears while typing and highlights the highest-ranked candidate.

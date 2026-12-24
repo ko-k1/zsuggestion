@@ -892,56 +892,99 @@ fn history_is_bottom_tier() {
 }
 
 #[test]
-fn history_is_a_separate_list() {
+fn history_shares_the_list_below_other_rows() {
     let session = ZleSession::new();
-    let recorded = "zsuggestion-native-fixture native/x -v";
-    for command in [recorded, "zsuggestion-slow-fixture slow-history"] {
+    for command in [
+        "zsuggestion-native-fixture native/x -v",
+        // Zsh completion offers this one too.
+        "zsuggestion-native-fixture native/third/file",
+        "zsuggestion-slow-fixture slow-history",
+    ] {
         session.record_command(command, session.temporary.path(), 0, "history-list-test");
     }
 
     // Native completion takes 120 ms here. History is known earlier, but must
-    // not stand in for the regular list while that is pending.
+    // not lead the list while that is pending.
     session.send_keys_literal("zsuggestion-native-fixture na");
     let deadline = Instant::now() + Duration::from_secs(10);
-    let regular = loop {
+    let capture = loop {
         let capture = session.capture_pane(false);
-        assert!(
-            !capture.contains("Hist"),
-            "history was listed with regular suggestions:\n{capture}"
-        );
         if capture.contains("native/third/file") {
             break capture;
         }
-        assert!(Instant::now() < deadline, "regular list absent:\n{capture}");
+        assert!(!capture.contains("Hist"), "history came first:\n{capture}");
+        assert!(Instant::now() < deadline, "menu was absent:\n{capture}");
         thread::sleep(Duration::from_millis(10));
     };
+    let position = |text: &str| {
+        capture
+            .find(text)
+            .unwrap_or_else(|| panic!("{text:?} was not listed:\n{capture}"))
+    };
     assert!(
-        regular.contains("1 history"),
-        "footer hides the history list:\n{regular}"
+        position("native/second/file") < position("↺ native/x -v")
+            && position("native/third/file") < position("↺ native/x -v"),
+        "history is not below the other rows:\n{capture}"
+    );
+    assert!(
+        capture.matches("= native/third/file").count() == 1
+            && !capture.contains("↺ native/third/file"),
+        "the regular row did not replace its history duplicate:\n{capture}"
     );
 
-    // Down past the last regular row opens the history list on its own.
+    // Down reaches history without leaving the list, and Tab fills it.
     for _ in 0..3 {
         session.send_keys("Down");
     }
-    session.wait_for_pane_contains(&format!("↺ {recorded}"));
-    let history = session.capture_pane(false);
-    assert!(history.contains(" History · "), "{history}");
-    assert!(!history.contains("native/second/file"), "{history}");
+    session.dump_state();
+    let selected = session.read_state_fields()[6].clone();
+    assert_eq!(selected, "zsuggestion-native-fixture native/x -v");
+    let capture = session.capture_pane(false);
+    assert!(capture.contains("native/second/file"), "{capture}");
+    session.send_keys("Tab");
+    session.dump_state();
+    assert_eq!(session.read_state_fields()[3].trim_end(), selected);
 
-    // Up returns to the regular list.
-    session.send_keys("Up");
-    session.wait_for_pane_contains("native/second/file");
-    let regular = session.capture_pane(false);
-    assert!(!regular.contains("Hist"), "{regular}");
-
-    // Slow native completion does not withhold history, and takes over from it.
+    // Slow native completion does not withhold history, and goes above it.
     session.clear_line();
     session.send_keys_literal("zsuggestion-slow-fixture slow");
-    session.wait_for_pane_contains("↺ zsuggestion-slow-fixture slow-history");
+    session.wait_for_pane_contains("↺ slow-history");
     session.wait_for_pane_contains("= slow-value");
-    let regular = session.capture_pane(false);
-    assert!(!regular.contains("↺"), "{regular}");
+    let capture = session.capture_pane(false);
+    let value = capture.rfind("= slow-value").unwrap();
+    assert!(
+        capture[value..].contains("↺ slow-history"),
+        "history is not below the late value:\n{capture}"
+    );
+
+    session.clear_line();
+}
+
+#[test]
+fn long_history_does_not_squeeze_other_rows() {
+    let session = ZleSession::new();
+    let fitting = "zsuggestion long-history-argument second";
+    let too_long = format!("zsuggestion{}", " long-history-argument".repeat(4));
+    for command in [fitting, &too_long] {
+        session.record_command(command, session.temporary.path(), 0, "history-width-test");
+    }
+    session.send_keys_literal("zsu");
+    session.wait_for_pane_contains("Hist");
+    let capture = session.capture_pane(false);
+    // The menu of an earlier line stays on screen above the current one.
+    let command = capture
+        .lines()
+        .rfind(|line| line.contains("❯ zsuggestion "))
+        .unwrap();
+    assert!(
+        command.contains(" System command "),
+        "a long history row shortened a description:\n{capture}"
+    );
+    // This row is wider than its column, but its description leaves room.
+    assert!(
+        capture.contains(&format!("↺ {fitting} ")),
+        "history did not use its free space:\n{capture}"
+    );
 
     session.clear_line();
 }
@@ -1030,7 +1073,7 @@ fn history_that_arrives_late_is_not_withheld() {
     session.wait_for_zle();
 
     session.send_keys_literal("zsuggestion-slow-fixture slow");
-    session.wait_for_pane_contains("↺ zsuggestion-slow-fixture slow-history");
+    session.wait_for_pane_contains("↺ slow-history");
     session.wait_for_pane_contains("= slow-value");
 
     session.clear_line();

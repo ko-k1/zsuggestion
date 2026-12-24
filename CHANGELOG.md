@@ -27,11 +27,9 @@ headings that have no entries for a release.
 
 - The selected row no longer has a vertical bar on its left; its background
   color marks it. Rows are one column narrower.
-- Command history is now a separate list in the completion menu instead of rows
-  below commands, flags, and subcommands. The footer shows how many history
-  entries match, `Down` past the last suggestion opens them, and each is shown
-  as a whole command. History opens by itself only when nothing else matches,
-  and no longer flashes up before flags and subcommands arrive.
+- Command history, which comes last in the completion menu, no longer flashes up
+  before flags and subcommands arrive, and long entries no longer shorten the
+  descriptions of the rows above them.
 - Commands, aliases, flags, and subcommands you used most recently are listed
   first, including those that come from Zsh completion, such as the subcommands
   of `git`. Previously they were cut to the first few in alphabetical or
