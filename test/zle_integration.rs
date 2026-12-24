@@ -254,6 +254,7 @@ impl ZleSession {
                 "-l",
                 "-t",
                 "test:0.0",
+                "--",
                 text,
             ])
             .status()
@@ -1481,6 +1482,21 @@ fn fuzzy_mode_ghost_and_escape() {
     assert_eq!(escaped_fields[9], "");
 
     session.clear_line();
+}
+
+#[test]
+fn search_accepts_a_query_that_starts_with_a_dash() {
+    let session = ZleSession::new();
+    session.record_command(
+        "echo -n dashed-query",
+        session.temporary.path(),
+        0,
+        "dash-test",
+    );
+    session.clear_line();
+    session.send_keys("C-r");
+    session.send_keys_literal("-n dash");
+    session.wait_for_pane_contains("echo -n dashed-query");
 }
 
 #[test]

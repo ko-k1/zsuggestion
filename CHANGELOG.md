@@ -66,6 +66,8 @@ headings that have no entries for a release.
 - Files offered by some Zsh completions no longer appear above flags,
   subcommands, and directories, and command names from Zsh completion are
   sorted instead of appearing in random order.
+- `Ctrl-R` and `Space Space` find results for a query that starts with `-`, such
+  as `-rf`. Previously the list stayed empty.
 - Pasting while searching with `Ctrl-R` or `Space Space` adds the text to the
   query. Previously the search closed and each pasted line ran immediately.
 - `Enter`, `Tab`, and `Ctrl-Space` no longer accept a search result left over
