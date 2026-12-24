@@ -11,9 +11,13 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+
+use crate::process;
+
+const COMMAND_TIMEOUT: Duration = Duration::from_millis(600);
 
 /// Writes a NUL-separated summary of a local regular file.
 pub fn write_file_preview(output: &mut impl Write, path: PathBuf, cwd: &Path) -> Result<()> {
@@ -164,21 +168,7 @@ fn command_preview_lines(line: &str, cwd: &Path) -> Result<Vec<CommandPreviewLin
         let _ = stderr.take(8 * 1024).read_to_end(&mut bytes);
         bytes
     });
-    let deadline = Instant::now() + Duration::from_millis(600);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-            Ok(None) | Err(_) => {
-                unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
-                }
-                let _ = child.kill();
-                break;
-            }
-        }
-    }
-    let _ = child.wait();
+    process::wait_or_kill(&mut child, COMMAND_TIMEOUT);
     let stdout = stdout_reader
         .join()
         .expect("preview stdout reader panicked");

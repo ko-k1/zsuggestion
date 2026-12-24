@@ -11,11 +11,11 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::parse::{parse_enrichment, parse_help_description, parse_man_description};
 use super::{DescriptionJob, Enrichment, TEMP_SEQUENCE};
+use crate::process;
 
 const OUTPUT_MAX_BYTES: u64 = 64 * 1024;
 const MAN_TIMEOUT: Duration = Duration::from_millis(1_500);
@@ -113,25 +113,8 @@ fn run_bounded(mut command: Command, output_dir: &Path, timeout: Duration) -> Op
         }
     };
     let _ = fs::remove_file(&path);
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-            Ok(None) | Err(_) => {
-                unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                break;
-            }
-        }
-    }
-    unsafe {
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
-    }
-    let _ = child.wait();
+    process::wait_or_kill(&mut child, timeout);
+    process::kill_group(&child);
 
     output.seek(SeekFrom::Start(0)).ok()?;
     let mut bytes = Vec::new();
@@ -166,6 +149,7 @@ mod tests {
     use super::super::ExecutableFingerprint;
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
     use tempfile::tempdir;
 
     #[test]
