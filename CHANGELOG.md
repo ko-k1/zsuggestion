@@ -45,6 +45,9 @@ headings that have no entries for a release.
 
 ### Fixed
 
+- `Space Space` lists results in order of match quality. Previously every
+  command was moved above every history entry, however badly it matched, and
+  `Enter` could run it. Without `fzf`, exact and prefix matches now come first.
 - History entries that no longer apply (for example because their files are
   gone) or that repeat a suggestion no longer push out older entries that do.
 - Pasting while searching with `Ctrl-R` or `Space Space` adds the text to the

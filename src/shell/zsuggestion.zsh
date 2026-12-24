@@ -1222,7 +1222,8 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
 
     _zsuggestion_menu_merge_native $limit
 
-    _zsuggestion_menu_sort
+    # Search results are already in order of match quality.
+    (( _ZSUGGESTION_FUZZY_ACTIVE )) || _zsuggestion_menu_sort
     _zsuggestion_menu_reselect "$history_selection"
 
     _ZSUGGESTION_MENU_RESTORE_INDEX=$_ZSUGGESTION_MENU_INDEX

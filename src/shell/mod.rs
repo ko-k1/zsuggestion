@@ -218,6 +218,49 @@ print -r -- "${{(j:,:)_ZSUGGESTION_MENU_ACCEPTS}}"
     }
 
     #[test]
+    fn search_results_keep_their_order() {
+        let Ok(zsh) = which_zsh() else { return };
+        let integration = zsh_integration(&Settings::default()).unwrap();
+        let part = |from: &str, to: &str| {
+            &integration[integration.find(from).unwrap()..integration.find(to).unwrap()]
+        };
+        let script = format!(
+            r#"{list}{publish}
+zle() {{ : }}
+publish() {{
+  _ZSUGGESTION_FUZZY_ACTIVE=$1
+  _ZSUGGESTION_DAEMON_KINDS=(history command history)
+  _ZSUGGESTION_DAEMON_SOURCES=(history command history)
+  _ZSUGGESTION_DAEMON_DISPLAYS=('git push' git 'git log')
+  _ZSUGGESTION_DAEMON_ACCEPTS=("${{_ZSUGGESTION_DAEMON_DISPLAYS[@]}}")
+  _ZSUGGESTION_DAEMON_DESCRIPTIONS=("${{_ZSUGGESTION_DAEMON_DISPLAYS[@]}}")
+  _zsuggestion_menu_publish
+  print -r -- "${{(j:,:)_ZSUGGESTION_MENU_DISPLAYS}}"
+}}
+publish 1
+publish 0
+"#,
+            list = part(
+                "  _zsuggestion_menu_list() {",
+                "  _zsuggestion_menu_render() {"
+            ),
+            publish = part(
+                "  _zsuggestion_candidate_rank() {",
+                "  _zsuggestion_menu_request_ready() {"
+            ),
+        );
+        let output = std::process::Command::new(zsh)
+            .args(["-f", "-c", &script])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "git push,git,git log\ngit,git push,git log\n"
+        );
+    }
+
+    #[test]
     fn history_and_regular_rows_are_separate_lists() {
         let Ok(zsh) = which_zsh() else { return };
         let integration = zsh_integration(&Settings::default()).unwrap();

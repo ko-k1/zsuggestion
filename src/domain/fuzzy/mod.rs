@@ -1,8 +1,9 @@
 //! Inline fuzzy mode: ranks shared history and installed commands with `fzf`.
 //!
 //! `Space Space` searches history and commands; `Ctrl-R` searches history
-//! only. Without `fzf` on `PATH`, a built-in matcher keeps history order and
-//! requires every space-separated query term to appear, ignoring case.
+//! only. Rows that match equally well are listed as: commands in use, history,
+//! other commands. Without `fzf` on `PATH`, a built-in matcher requires every
+//! space-separated query term to appear, ignoring case.
 
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -16,7 +17,8 @@ use super::MAX_BUFFER_BYTES;
 use crate::catalog::CommandCatalog;
 use crate::config::Settings;
 use crate::domain::completion::tiers::history::candidate;
-use crate::persistence::Store;
+use crate::domain::completion::usage::Usage;
+use crate::persistence::{HistoryCandidate, Store};
 use crate::transport::protocol::{
     Candidate, CandidateKind, CandidateSource, CompletionResponse, FuzzyScope,
 };
@@ -43,35 +45,11 @@ pub fn fuzzy(
         FuzzyScope::History => HISTORY_SEARCH_LIMIT,
     };
     let limit = requested_limit.unwrap_or(budget).min(budget);
-    let mut seen = HashSet::new();
-    let mut pool = Vec::new();
+    let recorded =
+        store.history_inventory(cwd, FUZZY_HISTORY_LIMIT, settings.history.successful_first)?;
+    let pool = search_pool(&recorded, commands, query, scope);
 
-    for history in
-        store.history_inventory(cwd, FUZZY_HISTORY_LIMIT, settings.history.successful_first)?
-    {
-        if seen.insert(history.command.clone()) {
-            pool.push(candidate(&history.command, history.uses, history.same_cwd));
-        }
-    }
-    let commands_pool = match scope {
-        FuzzyScope::All => commands.inventory(),
-        FuzzyScope::History => Vec::new(),
-    };
-    for command in commands_pool {
-        if seen.insert(command.name.clone()) {
-            pool.push(Candidate {
-                display: command.name.clone(),
-                description: command.description,
-                description_pending: false,
-                kind: CandidateKind::Command,
-                insert_text: command.name.clone(),
-                accept_text: command.name,
-                source: CandidateSource::Command,
-            });
-        }
-    }
-
-    let indexes = fzf_indexes(&pool, query, limit)?;
+    let indexes = fzf_indexes(&pool, query, limit, scope)?;
     let mut candidates = Vec::with_capacity(indexes.len());
     for index in indexes {
         let mut candidate = pool[index].clone();
@@ -94,7 +72,59 @@ pub fn fuzzy(
     })
 }
 
-fn fzf_indexes(candidates: &[Candidate], query: &str, limit: usize) -> Result<Vec<usize>> {
+/// Lists what can be searched, in the order used for equally good matches.
+fn search_pool(
+    recorded: &[HistoryCandidate],
+    commands: &CommandCatalog,
+    query: &str,
+    scope: FuzzyScope,
+) -> Vec<Candidate> {
+    let commands = match scope {
+        FuzzyScope::All => commands.inventory(),
+        FuzzyScope::History => Vec::new(),
+    };
+    // A recorded line that is only an installed command repeats its row.
+    let names: HashSet<&str> = commands
+        .iter()
+        .map(|command| command.name.as_str())
+        .collect();
+    let history: Vec<_> = recorded
+        .iter()
+        .filter(|history| !names.contains(history.command.trim_end()))
+        .map(|history| candidate(&history.command, history.uses, history.same_cwd))
+        .collect();
+
+    let usage = Usage::at_cursor("", recorded);
+    let (mut used, unused): (Vec<_>, Vec<_>) = commands
+        .into_iter()
+        .map(|command| Candidate {
+            display: command.name.clone(),
+            description: command.description,
+            description_pending: false,
+            kind: CandidateKind::Command,
+            insert_text: command.name.clone(),
+            accept_text: command.name,
+            source: CandidateSource::Command,
+        })
+        .partition(|command| usage.contains(&command.display));
+    usage.sort("", &mut used);
+
+    // Without a query nothing matches better than anything else, and recent
+    // command lines say more than their command names.
+    let (first, second) = if query.trim().is_empty() {
+        (history, used)
+    } else {
+        (used, history)
+    };
+    first.into_iter().chain(second).chain(unused).collect()
+}
+
+fn fzf_indexes(
+    candidates: &[Candidate],
+    query: &str,
+    limit: usize,
+    scope: FuzzyScope,
+) -> Result<Vec<usize>> {
     if candidates.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
@@ -127,7 +157,7 @@ fn fzf_indexes(candidates: &[Candidate], query: &str, limit: usize) -> Result<Ve
     let mut child = match child {
         Ok(child) => child,
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Ok(builtin_indexes(candidates, query, limit));
+            return Ok(builtin_indexes(candidates, query, limit, scope));
         }
         Err(error) => return Err(error.into()),
     };
@@ -158,25 +188,60 @@ fn fzf_indexes(candidates: &[Candidate], query: &str, limit: usize) -> Result<Ve
     Ok(indexes)
 }
 
-/// Fallback when `fzf` is not installed: keep pool order and require every
-/// whitespace-separated term to occur in the display text, ignoring case.
-fn builtin_indexes(candidates: &[Candidate], query: &str, limit: usize) -> Vec<usize> {
+/// Fallback when `fzf` is not installed: require every whitespace-separated
+/// term to occur in the display text, ignoring case. History search keeps pool
+/// order, most recent first; a search across commands ranks better matches
+/// first, because pool order says little about unused commands.
+fn builtin_indexes(
+    candidates: &[Candidate],
+    query: &str,
+    limit: usize,
+    scope: FuzzyScope,
+) -> Vec<usize> {
     let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    candidates
+    let mut matches: Vec<_> = candidates
         .iter()
         .enumerate()
-        .filter(|(_, candidate)| {
-            let display = candidate.display.to_lowercase();
-            terms.iter().all(|term| display.contains(term.as_str()))
+        .filter_map(|(index, candidate)| {
+            let quality = match_quality(&candidate.display.to_lowercase(), &terms)?;
+            Some((quality, index))
         })
-        .map(|(index, _)| index)
+        .collect();
+    if scope == FuzzyScope::All {
+        matches.sort_unstable();
+    }
+    matches
+        .into_iter()
+        .map(|(_, index)| index)
         .take(limit)
         .collect()
+}
+
+/// Lower is better: the whole text, its start, the start of words, anywhere.
+fn match_quality(text: &str, terms: &[String]) -> Option<u8> {
+    if !terms.iter().all(|term| text.contains(term.as_str())) {
+        return None;
+    }
+    let query = terms.join(" ");
+    let starts_word = |term: &String| {
+        text.match_indices(term.as_str())
+            .any(|(at, _)| !text[..at].ends_with(char::is_alphanumeric))
+    };
+    Some(if text == query {
+        0
+    } else if text.starts_with(&query) {
+        1
+    } else if terms.iter().all(starts_word) {
+        2
+    } else {
+        3
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::CommandEntry;
 
     #[test]
     fn fuzzy_searches_history_without_a_prefix() {
@@ -263,9 +328,58 @@ mod tests {
             .into_iter()
             .map(|command| candidate(command, 1, true))
             .collect();
-        assert_eq!(builtin_indexes(&pool, "git", 10), [0, 2]);
-        assert_eq!(builtin_indexes(&pool, "st GIT", 10), [2]);
-        assert_eq!(builtin_indexes(&pool, "git", 1), [0]);
-        assert!(builtin_indexes(&pool, "rustc", 10).is_empty());
+        let search = |query, limit| builtin_indexes(&pool, query, limit, FuzzyScope::History);
+        assert_eq!(search("git", 10), [0, 2]);
+        assert_eq!(search("st GIT", 10), [2]);
+        assert_eq!(search("git", 1), [0]);
+        assert!(search("rustc", 10).is_empty());
+    }
+
+    #[test]
+    fn builtin_matcher_ranks_better_matches_first_across_commands() {
+        let pool: Vec<_> = [
+            "legit tool",
+            "com.github.app",
+            "git-shell",
+            "echo git",
+            "Git",
+        ]
+        .into_iter()
+        .map(|command| candidate(command, 1, true))
+        .collect();
+        let search = |scope| builtin_indexes(&pool, "git", 10, scope);
+        assert_eq!(search(FuzzyScope::All), [4, 2, 1, 3, 0]);
+        assert_eq!(search(FuzzyScope::History), [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn search_lists_a_command_once_and_before_equal_history() {
+        let store = Store::in_memory().unwrap();
+        for (at, command) in [(1, "git status"), (2, "git"), (3, "gs"), (4, "git log")] {
+            store.record(command, "/repo", 0, at, "test", true).unwrap();
+        }
+        let commands =
+            CommandCatalog::from_entries(["gawk", "git", "git-shell"].map(|name| CommandEntry {
+                name: name.to_owned(),
+                description: String::new(),
+            }));
+        let recorded = store.history_inventory("/repo", 10, true).unwrap();
+        let pool = |query, scope| -> Vec<String> {
+            search_pool(&recorded, &commands, query, scope)
+                .into_iter()
+                .map(|candidate| candidate.display)
+                .collect()
+        };
+        assert_eq!(
+            pool("g", FuzzyScope::All),
+            ["git", "git log", "gs", "git status", "gawk", "git-shell"],
+            "`gs` is no installed command, so history is the only place to find it"
+        );
+        assert_eq!(pool("", FuzzyScope::All)[..2], ["git log", "gs"]);
+        // Ctrl-R searches everything that was run, bare commands included.
+        assert_eq!(
+            pool("g", FuzzyScope::History),
+            ["git log", "gs", "git", "git status"]
+        );
     }
 }

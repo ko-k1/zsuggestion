@@ -34,6 +34,10 @@ impl Usage {
         self.0.get(word).copied().unwrap_or(usize::MAX)
     }
 
+    pub(crate) fn contains(&self, word: &str) -> bool {
+        self.0.contains_key(word)
+    }
+
     /// Orders rows by an exact match of `buffer`, then by recency. Rows that
     /// tie keep their provider's order.
     pub(crate) fn sort(&self, buffer: &str, candidates: &mut [Candidate]) {
@@ -75,7 +79,7 @@ mod tests {
         let lines = recorded(&["git status; ls", "git log -1", "git status --short"]);
         let commands = Usage::at_cursor("g", &lines);
         assert_eq!(commands.rank("git"), 0);
-        assert!(commands.rank("git") < commands.rank("gawk"));
+        assert!(!commands.contains("gawk"));
 
         let subcommands = Usage::at_cursor("git ", &lines);
         assert_eq!(subcommands.rank("status"), 0);
