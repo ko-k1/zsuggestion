@@ -125,6 +125,10 @@ successful ping. Concurrent startup attempts are serialized by an owner-private
 lock held for the daemon's lifetime; only the lock owner may inspect or remove
 a stale socket and bind the endpoint.
 
+The daemon inherits nothing else that the shell has open. Zsh passes its pipes
+on to every program, and the frontend's ticker stops only when no process holds
+the other end of its pipe anymore.
+
 The socket and state directories are owner-only. A stale socket left by an
 unclean shutdown is removed only after a connection attempt proves no daemon
 is listening.
@@ -199,6 +203,7 @@ src/
                      and history-only search (Ctrl-R)
   persistence/       SQLite history store and Zsh history import
 test/
+  daemon.rs          starting the daemon from a client command
   zle_integration.rs end-to-end ZLE tests
   harness.rs         isolated tmux server, test shell, and ZLE state
 ```

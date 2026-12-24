@@ -37,8 +37,8 @@ The current slice includes:
 ## Verified
 
 - `cargo fmt --all -- --check`, `cargo clippy`, and `cargo test` pass
-  (126 library tests and 31 ZLE integration tests; the integration binary exits
-  early when tmux or zsh is unavailable).
+  (126 library tests, 1 daemon test, and 31 ZLE integration tests; the ZLE
+  binary exits early when tmux or zsh is unavailable).
 - `zsh -n` passes on the shell integration.
 - `cargo package` passes and includes the documentation set.
 
