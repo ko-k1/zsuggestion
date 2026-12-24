@@ -143,51 +143,64 @@ src/
   main.rs            thin CLI entry point; parses and dispatches to cli::run
   lib.rs             crate root and module map
   cli/               clap definitions, request building, response handling
-    mod.rs
   clock/             wall-clock helpers shared by the CLI, daemon, and caches
-    mod.rs
   config/            strict TOML settings and XDG/override paths
-    mod.rs           Settings, Paths, defaults, validation
   output/            JSON / NUL-separated completion output formats
-    mod.rs           OutputFormat, write_completion
   preview/           bounded file and allowlisted command previews
-    mod.rs           write_file_preview, write_command_preview
-  shell/             renders the shell integration from its template
-    mod.rs           ZSH_TEMPLATE and placeholder substitution
-    zsuggestion.zsh  Zsh frontend template
+  process/           waiting for child processes with a time limit
+  shell/             assembles and renders the Zsh frontend
+    mod.rs           part order and placeholder substitution
+    zsh/             the frontend, one file per concern
+      state.zsh      shared state
+      record.zsh     recording of finished commands
+      prompt.zsh     screen position of the edited word
+      rows.zsh       row lists: order, duplicates, selection
+      request.zsh    requests to the daemon
+      native.zsh     capture of Zsh's own completion
+      preview.zsh    previews on wide terminals
+      search.zsh     Space Space and Ctrl-R search
+      render.zsh     drawing of the menu
+      menu.zsh       opening, updating, accepting, and closing the menu
+      ticker.zsh     wakes ZLE while something is pending
+      widgets.zsh    what each key does
+      bindings.zsh   hooks, widgets, key bindings, and their fallbacks
   transport/         versioned JSON protocol over Unix socket
-    mod.rs           client, daemon, protocol module map
     client.rs        socket client; lazily starts the daemon
-    daemon.rs        socket server, lock, request validation and dispatch
-    protocol.rs      versioned request/response types
+    daemon.rs        lock, socket, and connection threads
+    service.rs       request validation and answers
+    protocol.rs      versioned request/response envelopes
   catalog/           command inventory and lazy help/man enrichment
-    mod.rs           CommandCatalog, prefix queries, enrichment state
-    inventory.rs     PATH discovery, cache hydration, background workers
+    mod.rs           CommandCatalog and prefix queries
+    inventory.rs     PATH discovery
     enrichment/      help/man probing, parsing, and persistence
-      mod.rs
+      model.rs       what help and man pages reveal, and its limits
+      job.rs         one program to look up, by its executable file
+      worker.rs      known enrichment and the workers that look up the rest
       known.rs       authored descriptions and shell builtins
       parse.rs       conservative man/help parsers
       probe.rs       time-bounded man and sandboxed macOS --help probes
       cache.rs       fingerprinted, owner-private JSON enrichment cache
-  domain/            completion orchestration
+  domain/            completion orchestration; independent of the transport
     mod.rs           complete(), fuzzy(), request validation, tier merging
+    candidate.rs     candidates, aliases, and the completion response
     completion/      tiered candidate providers
       mod.rs         command, structured, and history tiers
       context.rs     root-option, subcommand, and option-value contexts
       segments.rs    segment acceptance for history candidates
       usage.rs       recency of the words recorded at the cursor
+      words.rs       splitting of a line into shell words
       tiers/
         aliases.rs   alias validation, candidates, leading-alias expansion
         filesystem.rs bounded path candidates
-        history.rs   recorded-history candidates and path plausibility
+        history.rs   recorded-history candidates
         paths.rs     shared command/path classification
+        plausibility.rs whether the paths of a recorded command still exist
     fuzzy/           fzf-ranked history and command search (Space Space)
                      and history-only search (Ctrl-R)
-      mod.rs
   persistence/       SQLite history store and Zsh history import
-    mod.rs           Store, HistoryCandidate, ImportResult, import
 test/
-  zle_integration.rs end-to-end ZLE test driven through tmux
+  zle_integration.rs end-to-end ZLE tests
+  harness.rs         isolated tmux server, test shell, and ZLE state
 ```
 
 Edit the Zsh frontend in `src/shell/zsh/`; its parts are embedded with
