@@ -14,7 +14,7 @@ The current slice includes:
 - Shared auto-started daemon with a versioned JSON protocol over an
   owner-private Unix socket.
 - SQLite WAL history shared by all shells on a host, with change-detected Zsh
-  history import and recency-first ranking.
+  history import, ranked by directory and recency.
 - Cached `PATH` command inventory, shell builtins, semantic command icons, and
   authored descriptions for common tools.
 - Lazy command-description enrichment from exact man pages and, on macOS,

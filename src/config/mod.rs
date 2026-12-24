@@ -197,7 +197,8 @@ compinit = true
 # Match common shell history privacy behavior.
 ignore_leading_space = true
 
-# Prefer successful commands when recency is tied.
+# List commands that failed the only time they ran after the others, because
+# they are often typos.
 successful_first = true
 
 [ui]

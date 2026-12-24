@@ -19,7 +19,8 @@ use self::tiers::{aliases, history};
 use self::usage::Usage;
 use super::valid_command_prefix;
 
-/// Tier 1: shell aliases and installed commands, most recently used first.
+/// Tier 1: shell aliases and installed commands, in the order history lists
+/// their latest use.
 ///
 /// Unused aliases precede unused commands, and an alias replaces the
 /// executable of the same name because it shadows it when the shell runs the
@@ -63,8 +64,8 @@ pub(crate) fn command_tier(
     candidates
 }
 
-/// Tier 2: structured completions (options, subcommands, values), most recently
-/// used first and otherwise in documented order.
+/// Tier 2: structured completions (options, subcommands, values): used ones in
+/// history order, then the rest in documented order.
 ///
 /// A leading alias is expanded first so `g c` resolves against `git`, while
 /// displays and insertions stay relative to the buffer the user typed.

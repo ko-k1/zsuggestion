@@ -34,6 +34,11 @@ headings that have no entries for a release.
   flags and subcommands known from a program's documentation. Previously they
   were cut to the first few in alphabetical or documented order, so typing `g`
   could leave out `git` entirely.
+- History entries used in the current directory are listed first, then the most
+  recent ones, and entries that failed the only time they ran come last in each
+  group. The same order decides which commands and subcommands lead their list.
+  Previously only recency counted, so a mistyped `git stats` could stay above
+  `git status`. `Ctrl-R` still lists the most recent first.
 - A command you ran without arguments is no longer listed as history, because
   it only repeated the command itself. `Ctrl-R` still finds it.
 - `Space Space` opens fuzzy search only on an empty command line. Inside a

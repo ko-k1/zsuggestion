@@ -1,4 +1,4 @@
-//! How recently each word that can follow the typed text was used.
+//! How the words that can follow the typed text rank in recorded history.
 
 use std::collections::HashMap;
 
@@ -6,7 +6,7 @@ use super::tiers::filesystem::current_argument_start;
 use crate::persistence::HistoryCandidate;
 use crate::transport::protocol::Candidate;
 
-/// Recency of the words that recorded command lines have at the cursor.
+/// Rank of the words that recorded command lines have at the cursor.
 ///
 /// Commands, options, subcommands, and values are ordered by it, so a row that
 /// repeats what was recorded moves up its own list instead of being listed a
@@ -16,7 +16,7 @@ pub(crate) struct Usage(HashMap<String, usize>);
 
 impl Usage {
     /// Reads the word at the end of `buffer` from `recorded`, which holds
-    /// lines that start with `buffer`, most recent first.
+    /// lines that start with `buffer`, best first.
     pub(crate) fn at_cursor(buffer: &str, recorded: &[HistoryCandidate]) -> Self {
         let start = word_start(buffer);
         let mut ranks = HashMap::new();
@@ -29,7 +29,7 @@ impl Usage {
         Self(ranks)
     }
 
-    /// Lower is more recent; words that were never used come last.
+    /// Lower is better; words that were never used come last.
     pub(crate) fn rank(&self, word: &str) -> usize {
         self.0.get(word).copied().unwrap_or(usize::MAX)
     }
@@ -38,7 +38,7 @@ impl Usage {
         self.0.contains_key(word)
     }
 
-    /// Orders rows by an exact match of `buffer`, then by recency. Rows that
+    /// Orders rows by an exact match of `buffer`, then by use. Rows that
     /// tie keep their provider's order.
     pub(crate) fn sort(&self, buffer: &str, candidates: &mut [Candidate]) {
         let start = word_start(buffer);

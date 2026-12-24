@@ -29,7 +29,7 @@ pub(crate) use completion::tiers::paths::path_operand_commands;
 pub(crate) use completion::tiers::paths::has_unquoted_syntax;
 
 const MAX_BUFFER_BYTES: usize = 64 * 1024;
-/// Most recent recorded lines considered for one completion. Most of them may
+/// Recorded lines considered for one completion, best first. Most of them may
 /// be rejected (missing paths, duplicates) before the history list is full.
 const HISTORY_WINDOW: usize = 1024;
 

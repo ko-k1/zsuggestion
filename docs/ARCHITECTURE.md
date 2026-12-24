@@ -44,9 +44,13 @@ and exit code. zsuggestion never collects stdout, stderr, environment values,
 or command dependency graphs.
 
 Imported history is tracked by canonical path, size, and modification time, so
-an unchanged history file is not re-parsed on every shell start. History
-candidates are ordered by latest observation first, with same-directory use,
-successful exits, frequency, and command text as deterministic tie-breakers.
+an unchanged history file is not re-parsed on every shell start. Zsh
+writes recorded commands to that file too, so a command's use count is the
+larger of its recorded and imported runs, and its recorded exit codes decide
+whether it was ever found. Completion lists history used in the current
+directory first, then by latest observation; entries that failed the only time
+they ran end their group unless `history.successful_first` is off. Search takes
+history by latest observation alone.
 
 ## Completion tiers
 
@@ -74,20 +78,20 @@ Providers are queried in strict order:
 The rendered menu keeps provider order within the regular suggestion tier:
 installed commands, then per-command options, subcommands, and values, then
 directories and files, followed by remaining native candidates. The daemon
-orders commands, options, subcommands, and values by an exact match, then by
-their latest use at that position in recorded history, then by provider order,
-and applies the tier budget afterwards. Native rows of the same kind follow
-them in Zsh's order. Recorded history sorts last and forms a separate list: the
-popup draws only the list that holds the selection, so history rows never
-appear among regular ones. Moving past the last regular row opens the history
-list, whose rows show whole command lines; the regular footer shows its size.
-While native completion is pending and no regular row is known, history is held
-back for about 300 ms, so it does not stand in for flags or subcommands that
-are about to arrive. Fuzzy search ranks all sources together and stays a single
-list in order of match quality; among equally good matches, commands in use
-precede history, which precedes other commands. When rows change while the user
-is choosing, the selection follows the row they moved to. A history row that
-duplicates a regular suggestion of any kind, including a native one, is
+orders commands, options, subcommands, and values by an exact match, then in
+the order recorded history lists their use at that position, then by provider
+order, and applies the tier budget afterwards. Native rows of the same kind
+follow them in Zsh's order. Recorded history sorts last and forms a separate
+list: the popup draws only the list that holds the selection, so history rows
+never appear among regular ones. Moving past the last regular row opens the
+history list, whose rows show whole command lines; the regular footer shows its
+size. While native completion is pending and no regular row is known, history
+is held back for about 300 ms, so it does not stand in for flags or subcommands
+that are about to arrive. Fuzzy search ranks all sources together and stays a
+single list in order of match quality; among equally good matches, commands in
+use precede history, which precedes other commands. When rows change while the
+user is choosing, the selection follows the row they moved to. A history row
+that duplicates a regular suggestion of any kind, including a native one, is
 replaced by the regular row, and an entry that is only a command name is never
 listed as history outside `Ctrl-R`. Duplicates ignore trailing whitespace and,
 for commands whose operands are paths, a trailing `/`; other commands (such as

@@ -45,8 +45,7 @@ pub fn fuzzy(
         FuzzyScope::History => HISTORY_SEARCH_LIMIT,
     };
     let limit = requested_limit.unwrap_or(budget).min(budget);
-    let recorded =
-        store.history_inventory(cwd, FUZZY_HISTORY_LIMIT, settings.history.successful_first)?;
+    let recorded = store.history_inventory(cwd, FUZZY_HISTORY_LIMIT)?;
     let pool = search_pool(&recorded, commands, query, scope);
 
     let indexes = fzf_indexes(&pool, query, limit, scope)?;
@@ -363,7 +362,7 @@ mod tests {
                 name: name.to_owned(),
                 description: String::new(),
             }));
-        let recorded = store.history_inventory("/repo", 10, true).unwrap();
+        let recorded = store.history_inventory("/repo", 10).unwrap();
         let pool = |query, scope| -> Vec<String> {
             search_pool(&recorded, &commands, query, scope)
                 .into_iter()
