@@ -2,6 +2,7 @@
 
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::RawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -148,10 +149,36 @@ fn start_daemon(paths: &Paths) -> Result<()> {
             Ok(())
         });
     }
+    keep_inherited_descriptors_from_children();
     command
         .spawn()
         .context("failed to start zsuggestion daemon")?;
     Ok(())
+}
+
+/// Closes what the shell left open for this process, apart from the standard
+/// streams, in the programs that this process starts from now on.
+///
+/// Zsh passes on every descriptor that it opened with `exec {fd}<`. The daemon
+/// outlives the shell, so a pipe that it kept would never break: whatever writes
+/// to it, such as the ticker of the Zsh frontend, would run on after the shell
+/// closed its own end.
+fn keep_inherited_descriptors_from_children() {
+    // Linux and macOS both list the open descriptors here.
+    let Ok(entries) = std::fs::read_dir("/dev/fd") else {
+        return;
+    };
+    let descriptors: Vec<RawFd> = entries
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .filter(|&fd| fd > libc::STDERR_FILENO)
+        .collect();
+    for fd in descriptors {
+        // SAFETY: this only sets a flag, and the call fails without any effect
+        // for a descriptor that was closed since, such as that of the listing.
+        unsafe {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+    }
 }
 
 fn wait_for_daemon(paths: &Paths) -> Result<()> {

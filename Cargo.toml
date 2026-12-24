@@ -25,6 +25,10 @@ toml = "1.2.1"
 tempfile = "3.23.0"
 
 [[test]]
+name = "daemon"
+path = "test/daemon.rs"
+
+[[test]]
 name = "zle_integration"
 path = "test/zle_integration.rs"
 

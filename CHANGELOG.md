@@ -80,6 +80,9 @@ headings that have no entries for a release.
   second. Previously this took a restart of the daemon.
 - The daemon sleeps until it is needed. Previously it woke about 200 times a
   second, which used CPU and battery all the time.
+- The shell that starts the daemon no longer leaves a helper process behind.
+  Previously it kept waking up for several minutes, stayed until that shell
+  closed, and interrupted the next prompt after every `Ctrl-C`.
 - After an upgrade the new version takes over by itself. Previously the old
   daemon kept answering until you ran `zsuggestion stop`.
 - Files offered by some Zsh completions no longer appear above flags,
