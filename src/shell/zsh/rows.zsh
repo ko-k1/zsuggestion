@@ -11,7 +11,7 @@ _zsuggestion_rows_clear() {
 }
 
 # Replaces the list $1 with the arrays accepts, displays, descriptions, kinds,
-# and sources of the caller. Native rows have no sources: it is always native.
+# and sources of the caller. The source of NATIVE rows is always native.
 _zsuggestion_rows_set() {
   set -A "_ZSUGGESTION_${1}_ACCEPTS" "${accepts[@]}"
   set -A "_ZSUGGESTION_${1}_DISPLAYS" "${displays[@]}"

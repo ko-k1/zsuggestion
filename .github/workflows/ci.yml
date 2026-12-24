@@ -39,7 +39,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets --all-features --locked -- -D warnings
       - name: Check Zsh integration syntax
-        run: for part in src/shell/zsh/*.zsh; do zsh -n -f "$part" || exit 1; done
+        run: printf '%s\n' src/shell/zsh/*.zsh | xargs -n1 zsh -n -f
       - run: cargo test --all-targets --all-features --locked
       - run: cargo test --doc --locked
       - name: Build documentation
