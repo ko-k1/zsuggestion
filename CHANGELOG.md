@@ -48,8 +48,13 @@ headings that have no entries for a release.
 - `Space Space` lists results in order of match quality. Previously every
   command was moved above every history entry, however badly it matched, and
   `Enter` could run it. Without `fzf`, exact and prefix matches now come first.
+- The selection stays on the row you moved to when slower results arrive or you
+  keep typing. Previously `Tab` could fill a different row.
 - History entries that no longer apply (for example because their files are
   gone) or that repeat a suggestion no longer push out older entries that do.
+- Files offered by some Zsh completions no longer appear above flags,
+  subcommands, and directories, and command names from Zsh completion are
+  sorted instead of appearing in random order.
 - Pasting while searching with `Ctrl-R` or `Space Space` adds the text to the
   query. Previously the search closed and each pasted line ran immediately.
 - `Enter`, `Tab`, and `Ctrl-Space` no longer accept a search result left over

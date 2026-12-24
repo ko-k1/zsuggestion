@@ -5,6 +5,9 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   typeset -g _ZSUGGESTION_COMMAND_CWD=""
   typeset -g _ZSUGGESTION_MENU_ACTIVE=0
   typeset -g _ZSUGGESTION_MENU_INDEX=1
+  # The row the user moved to, and whether it is in the history list.
+  typeset -g _ZSUGGESTION_MENU_PICK=""
+  typeset -g _ZSUGGESTION_MENU_PICK_HISTORY=0
   typeset -g _ZSUGGESTION_MENU_START=1
   typeset -g _ZSUGGESTION_MENU_BUFFER=""
   typeset -g _ZSUGGESTION_MENU_OWNS_DISPLAY=0
@@ -277,6 +280,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     _zsuggestion_menu_cancel_request
     _ZSUGGESTION_MENU_ACTIVE=0
     _ZSUGGESTION_MENU_INDEX=1
+    _ZSUGGESTION_MENU_PICK=""
     _ZSUGGESTION_MENU_START=1
     _ZSUGGESTION_RESTORE_HIGHLIGHTS=0
     _ZSUGGESTION_CAPTURE_FOREIGN_HIGHLIGHTS=0
@@ -424,32 +428,34 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     fi
   }
 
-  # Call before the rows change. Sets REPLY to the selected history row if the
-  # user moved to it, and to nothing if it is only selected by default.
-  _zsuggestion_menu_history_selection() {
+  # Call after the user moves the selection. Remembers the row they moved to,
+  # and nothing while the first row is only selected by default.
+  _zsuggestion_menu_pick() {
     local -a reply
-    REPLY=""
     _zsuggestion_menu_list
-    (( reply[3] && _ZSUGGESTION_MENU_INDEX > 1 )) &&
-      REPLY="${_ZSUGGESTION_MENU_DISPLAYS[$_ZSUGGESTION_MENU_INDEX]}"
+    _ZSUGGESTION_MENU_PICK=""
+    _ZSUGGESTION_MENU_PICK_HISTORY=$reply[3]
+    (( _ZSUGGESTION_MENU_INDEX > 1 )) &&
+      _ZSUGGESTION_MENU_PICK="${_ZSUGGESTION_MENU_DISPLAYS[$_ZSUGGESTION_MENU_INDEX]}"
     return 0
   }
 
-  # Call after the rows change, with the REPLY from above. Rows arrive and
-  # leave asynchronously, so a selection must not drift into the other list.
+  # Call after the rows change. Rows arrive and leave asynchronously and are
+  # sorted by kind, so follow the row the user moved to instead of its number:
+  # otherwise Tab would accept a different one. While that row is absent, for
+  # example until native completion answers, select the first row of its list.
   _zsuggestion_menu_reselect() {
     local -a reply
-    local -i regular found=0
     (( _ZSUGGESTION_FUZZY_ACTIVE )) && return 0
+    _ZSUGGESTION_MENU_INDEX=1
+    [[ -n "$_ZSUGGESTION_MENU_PICK" ]] || return 0
+    _ZSUGGESTION_MENU_INDEX=${_ZSUGGESTION_MENU_DISPLAYS[(Ie)$_ZSUGGESTION_MENU_PICK]}
+    (( _ZSUGGESTION_MENU_INDEX )) && return 0
+    _ZSUGGESTION_MENU_INDEX=1
     _zsuggestion_menu_list
-    regular=$(( ${#_ZSUGGESTION_MENU_KINDS} - reply[4] ))
-    if [[ -n "$1" ]]; then
-      found=${_ZSUGGESTION_MENU_DISPLAYS[(Ie)$1]}
-      (( found )) || found=$(( reply[4] ? regular + 1 : 1 ))
-      _ZSUGGESTION_MENU_INDEX=$found
-    elif (( regular && _ZSUGGESTION_MENU_INDEX > regular )); then
-      _ZSUGGESTION_MENU_INDEX=$regular
-    fi
+    (( _ZSUGGESTION_MENU_PICK_HISTORY && reply[4] )) &&
+      _ZSUGGESTION_MENU_INDEX=$(( ${#_ZSUGGESTION_MENU_KINDS} - reply[4] + 1 ))
+    return 0
   }
 
   _zsuggestion_menu_render() {
@@ -882,6 +888,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     fi
     _ZSUGGESTION_MENU_ACTIVE=1
     _ZSUGGESTION_MENU_INDEX=1
+    _ZSUGGESTION_MENU_PICK=""
     _ZSUGGESTION_MENU_START=1
     _zsuggestion_menu_render
     return 0
@@ -950,12 +957,10 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
 
   _zsuggestion_menu_refresh() {
     local previous_buffer="$_ZSUGGESTION_MENU_BUFFER" delta="" accept
-    local index REPLY history_selection
+    local index
     local -a accepts displays descriptions kinds sources reply
     _zsuggestion_menu_list
     local was_history=$reply[3]
-    _zsuggestion_menu_history_selection
-    history_selection="$REPLY"
     if (( _ZSUGGESTION_MENU_ACTIVE )) && [[ "$BUFFER" == "$previous_buffer"* ]]; then
       delta="${BUFFER[${#previous_buffer}+1,-1]}"
       for (( index = 1; index <= ${#_ZSUGGESTION_MENU_DISPLAYS}; index++ )); do
@@ -988,9 +993,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       _ZSUGGESTION_MENU_DESCRIPTIONS=("${descriptions[@]}")
       _ZSUGGESTION_MENU_KINDS=("${kinds[@]}")
       _ZSUGGESTION_MENU_SOURCES=("${sources[@]}")
-      _zsuggestion_menu_reselect "$history_selection"
-      (( _ZSUGGESTION_MENU_INDEX > ${#_ZSUGGESTION_MENU_DISPLAYS} )) && _ZSUGGESTION_MENU_INDEX=${#_ZSUGGESTION_MENU_DISPLAYS}
-      (( _ZSUGGESTION_MENU_INDEX < 1 )) && _ZSUGGESTION_MENU_INDEX=1
+      _zsuggestion_menu_reselect
       # Keep the current viewport; render re-clamps it around the selection
       # so a refresh never makes the visible window jump.
       _ZSUGGESTION_MENU_BUFFER="$BUFFER"
@@ -1196,9 +1199,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   }
 
   _zsuggestion_menu_publish() {
-    local index display REPLY history_selection
-    _zsuggestion_menu_history_selection
-    history_selection="$REPLY"
+    local index display REPLY
     local -a redraw_hooks apply_hooks
     # Commands, structured, filesystem, and history each get their own
     # candidate budget; native results get a separate budget.
@@ -1224,7 +1225,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
 
     # Search results are already in order of match quality.
     (( _ZSUGGESTION_FUZZY_ACTIVE )) || _zsuggestion_menu_sort
-    _zsuggestion_menu_reselect "$history_selection"
+    _zsuggestion_menu_reselect
 
     _ZSUGGESTION_MENU_RESTORE_INDEX=$_ZSUGGESTION_MENU_INDEX
     zstyle -a zle-line-pre-redraw widgets redraw_hooks
@@ -1430,6 +1431,12 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         local -a __zsuggestion_hits __zsuggestion_hit_displays
         [[ -n "$__zsuggestion_display_array" ]] && __zsuggestion_hit_displays=( "${(@P)__zsuggestion_display_array}" )
         builtin compadd -A __zsuggestion_hits -D __zsuggestion_hit_displays "$@" 2>/dev/null
+        # Command names arrive in hash order, and Zsh sorts them only when it
+        # lists them. Sort before the row limit cuts them off.
+        if [[ -z "$__zsuggestion_display_array" ]] &&
+           (( __zsuggestion_original_current <= 1 || ${funcstack[(I)_command_names]} )); then
+          __zsuggestion_hits=( "${(@o)__zsuggestion_hits}" )
+        fi
 
         # The completed word is IPREFIX, -i, -P, -p, the match, then -s, -S,
         # -I. Prefixes are kept (path_files completes "src/m" with -p src/ and
@@ -1488,6 +1495,9 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
                   fi
                   ;;
               esac
+              # _path_files reports the tag of whoever called it, so the tag
+              # alone would rank these files with flags and subcommands.
+              [[ "$__zsuggestion_kind" == value ]] && (( __zsuggestion_file_flag )) && __zsuggestion_kind=file
               [[ "$__zsuggestion_kind" == value && "$__zsuggestion_match" == -* ]] && __zsuggestion_kind=option
               [[ ( "$__zsuggestion_kind" == file || "$__zsuggestion_kind" == command ) && "$__zsuggestion_full" == */ ]] && __zsuggestion_kind=directory
               if [[ -z "$__zsuggestion_description" ]]; then
@@ -1889,6 +1899,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   _zsuggestion_shift_tab() {
     if (( _ZSUGGESTION_MENU_ACTIVE )); then
       (( _ZSUGGESTION_MENU_INDEX > 1 )) && (( _ZSUGGESTION_MENU_INDEX-- ))
+      _zsuggestion_menu_pick
       _zsuggestion_menu_render
       zle -R
       return
@@ -1951,6 +1962,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   _zsuggestion_menu_down() {
     if (( _ZSUGGESTION_MENU_ACTIVE )); then
       (( _ZSUGGESTION_MENU_INDEX < ${#_ZSUGGESTION_MENU_ACCEPTS} )) && (( _ZSUGGESTION_MENU_INDEX++ ))
+      _zsuggestion_menu_pick
       _zsuggestion_menu_render
       zle -R
     elif (( _ZSUGGESTION_FUZZY_ACTIVE )); then
@@ -1964,6 +1976,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   _zsuggestion_menu_up() {
     if (( _ZSUGGESTION_MENU_ACTIVE )); then
       (( _ZSUGGESTION_MENU_INDEX > 1 )) && (( _ZSUGGESTION_MENU_INDEX-- ))
+      _zsuggestion_menu_pick
       _zsuggestion_menu_render
       zle -R
     elif (( _ZSUGGESTION_FUZZY_ACTIVE )); then

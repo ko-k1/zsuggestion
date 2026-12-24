@@ -895,6 +895,40 @@ fn history_is_a_separate_list() {
 }
 
 #[test]
+fn selection_follows_its_row_when_native_results_arrive() {
+    let session = ZleSession::new();
+
+    // Files are listed at once. The native value takes 1.2 s and then sorts
+    // above them, which moves every file down by one row.
+    session.send_keys_literal("zsuggestion-slow-fixture ");
+    session.wait_for_pane_contains("filesystem-alpha");
+    session.send_keys("Down");
+    session.send_keys("Down");
+    session.dump_state();
+    let selected = session.read_state_fields()[6].clone();
+    assert!(
+        selected.starts_with("zsuggestion-slow-fixture "),
+        "no file was selected: {selected:?}"
+    );
+
+    session.wait_for_pane_contains("= slow-value");
+    session.dump_state();
+    let fields = session.read_state_fields();
+    assert!(
+        fields[14].starts_with("zsuggestion-slow-fixture slow-value;"),
+        "the native value is not listed first: {fields:?}"
+    );
+    assert_eq!(fields[6], selected, "the selection moved: {fields:?}");
+
+    session.send_keys("Tab");
+    session.dump_state();
+    let fields = session.read_state_fields();
+    assert_eq!(fields[3].trim_end(), selected, "Tab filled another row");
+
+    session.clear_line();
+}
+
+#[test]
 fn history_that_arrives_late_is_not_withheld() {
     let session = ZleSession::new();
     session.record_command(

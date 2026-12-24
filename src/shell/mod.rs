@@ -273,13 +273,17 @@ rows() {{
   _ZSUGGESTION_MENU_KINDS=(${{=1}}); _ZSUGGESTION_MENU_DISPLAYS=(${{=2}})
 }}
 list() {{ _ZSUGGESTION_MENU_INDEX=$1; _zsuggestion_menu_list; print -r -- "$reply" }}
-# move FROM_INDEX: selection after the rows change to the last two arguments.
+# move TO_INDEX KINDS ROWS...: the user selects a row, then the rows change to
+# each following pair of arguments.
 move() {{
-  _ZSUGGESTION_MENU_INDEX=$1
-  _zsuggestion_menu_history_selection
-  rows "$2" "$3"
-  _zsuggestion_menu_reselect "$REPLY"
-  print -r -- "$_ZSUGGESTION_MENU_INDEX"
+  _ZSUGGESTION_MENU_INDEX=$1; _zsuggestion_menu_pick; shift
+  local -a selected
+  while (( $# )); do
+    rows "$1" "$2"; shift 2
+    _zsuggestion_menu_reselect
+    selected+=("${{_ZSUGGESTION_MENU_DISPLAYS[$_ZSUGGESTION_MENU_INDEX]}}")
+  done
+  print -r -- "$selected"
 }}
 _ZSUGGESTION_FUZZY_ACTIVE=0
 rows 'option option history history' 'a b h1 h2'; list 2; list 3
@@ -289,6 +293,9 @@ rows '' ''; list 1
 _ZSUGGESTION_FUZZY_ACTIVE=1; rows 'command history' 'a h1'; list 2
 _ZSUGGESTION_FUZZY_ACTIVE=0
 print moves
+rows 'file file file' 'a b c'; move 3 'option option file file file' 's t a b c'
+rows 'option option file' 's t a'; move 2 'file' 'a' 'option option file' 's t a'
+rows 'file file' 'a b'; move 1 'option file file' 's a b'
 rows 'option option option history' 'a b c h1'; move 3 'option history' 'a h1'
 rows 'history history' 'h1 h2'; move 1 'option history history' 'a h1 h2'
 rows 'history history' 'h1 h2'; move 2 'option history history' 'a h1 h2'
@@ -307,7 +314,7 @@ rows 'option history' 'a h1'; move 2 'option option' 'a b'
             String::from_utf8(output.stdout).unwrap(),
             // First row, last row, whether it is history, history row count.
             "1 2 0 2\n3 4 1 2\n1 1 0 0\n1 1 1 1\n1 0 0 0\n1 2 0 0\nmoves\n\
-             1\n1\n3\n3\n3\n1\n"
+             c\na t\ns\na\na\nh2\nh2\nh1\na\n"
         );
     }
 
