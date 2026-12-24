@@ -1,35 +1,26 @@
 //! Installed-command inventory with lazy, cached enrichment.
 //!
 //! [`CommandCatalog`] answers prefix queries for command names, options,
-//! subcommands, and option values without blocking: unknown commands are
-//! queued for background workers that probe `man`/`--help` (`probe`), parse
-//! the output (`parse`), and persist results in a fingerprinted JSON cache
-//! (`cache`).
-//!
+//! subcommands, and option values without blocking. `inventory` lists what
+//! `PATH` offers; `enrichment` looks up the rest in the background and keeps it
+//! in a cache.
+
 mod enrichment;
 mod inventory;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::env;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
-
+use enrichment::{DescriptionJob, Enricher, Enrichment, Enrichments};
 use inventory::Inventory;
 
-const CACHE_VERSION: u32 = 4;
-const CACHE_MAX_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_OPTION_COUNT: usize = 256;
-const MAX_OPTION_SPELLING_BYTES: usize = 128;
-const MAX_SUBCOMMAND_COUNT: usize = 256;
-const MAX_SUBCOMMAND_NAME_BYTES: usize = 128;
-const MAX_VALUE_COUNT: usize = 128;
-const MAX_VALUE_BYTES: usize = 128;
-const SUCCESS_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-const MISS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+pub use enrichment::{OptionMatch, SubcommandMatch, ValueMatch};
+
+/// Shortest time between two looks at the `PATH` directories.
+const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandEntry {
@@ -44,39 +35,10 @@ pub struct CommandMatch {
     pub description_pending: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OptionMatch {
-    pub spelling: String,
-    pub description: String,
-}
-
+/// What is known so far, and whether a background lookup may add to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OptionMatches {
-    pub entries: Vec<OptionMatch>,
-    pub pending: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SubcommandMatch {
-    pub name: String,
-    pub description: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubcommandMatches {
-    pub entries: Vec<SubcommandMatch>,
-    pub pending: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ValueMatch {
-    pub value: String,
-    pub description: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ValueMatches {
-    pub entries: Vec<ValueMatch>,
+pub struct Matches<T> {
+    pub entries: Vec<T>,
     pub pending: bool,
 }
 
@@ -87,79 +49,7 @@ pub struct CommandCatalog {
     path: Option<OsString>,
     /// When the `PATH` directories were last looked at.
     checked: Mutex<Instant>,
-    cache: Arc<Mutex<DescriptionCache>>,
-    state: Arc<Mutex<EnrichmentState>>,
-    queue: Option<SyncSender<DescriptionJob>>,
-}
-
-#[derive(Debug, Default)]
-struct EnrichmentState {
-    descriptions: HashMap<String, String>,
-    options: HashMap<String, Vec<OptionMatch>>,
-    subcommands: HashMap<String, Vec<SubcommandMatch>>,
-    option_values: HashMap<String, Vec<OptionValues>>,
-    settled: HashSet<String>,
-    pending: HashSet<String>,
-}
-
-#[derive(Debug, Clone)]
-struct DescriptionJob {
-    name: String,
-    path: PathBuf,
-    fingerprint: ExecutableFingerprint,
-    authored_description: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-struct ExecutableFingerprint {
-    path: PathBuf,
-    size: u64,
-    device: u64,
-    inode: u64,
-    mode: u32,
-    modified_secs: i64,
-    modified_nanos: i64,
-    changed_secs: i64,
-    changed_nanos: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct CachedDescription {
-    fingerprint: ExecutableFingerprint,
-    checked_at_secs: u64,
-    description: Option<String>,
-    options: Vec<OptionMatch>,
-    subcommands: Vec<SubcommandMatch>,
-    option_values: Vec<OptionValues>,
-}
-
-#[derive(Debug, Default)]
-struct Enrichment {
-    description: Option<String>,
-    options: Vec<OptionMatch>,
-    subcommands: Vec<SubcommandMatch>,
-    option_values: Vec<OptionValues>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct OptionValues {
-    option: String,
-    values: Vec<ValueMatch>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct DescriptionCache {
-    version: u32,
-    entries: BTreeMap<String, CachedDescription>,
-}
-
-impl Default for DescriptionCache {
-    fn default() -> Self {
-        Self {
-            version: CACHE_VERSION,
-            entries: BTreeMap::new(),
-        }
-    }
+    enricher: Enricher,
 }
 
 impl Default for CommandCatalog {
@@ -168,14 +58,51 @@ impl Default for CommandCatalog {
             inventory: RwLock::default(),
             path: None,
             checked: Mutex::new(Instant::now()),
-            cache: Arc::default(),
-            state: Arc::default(),
-            queue: None,
+            enricher: Enricher::default(),
         }
     }
 }
 
 impl CommandCatalog {
+    /// Lists the commands on this process's `PATH`.
+    pub fn discover(cache_file: PathBuf) -> Self {
+        Self::discover_in(cache_file, env::var_os("PATH"))
+    }
+
+    fn discover_in(cache_file: PathBuf, path: Option<OsString>) -> Self {
+        let inventory = Inventory::scan(path.as_deref());
+        let enricher = Enricher::start(cache_file, &inventory.jobs);
+        Self {
+            inventory: RwLock::new(Arc::new(inventory)),
+            path,
+            checked: Mutex::new(Instant::now()),
+            enricher,
+        }
+    }
+
+    /// Lists installed commands again when a `PATH` directory changed, so new
+    /// programs appear and removed ones disappear without a restart.
+    pub fn refresh(&self) {
+        // While one request looks, others use what is already known.
+        let Ok(mut checked) = self.checked.try_lock() else {
+            return;
+        };
+        if checked.elapsed() >= REFRESH_INTERVAL {
+            self.rescan_if_changed();
+            *checked = Instant::now();
+        }
+    }
+
+    fn rescan_if_changed(&self) {
+        let previous = self.current();
+        if previous.is_current(self.path.as_deref()) {
+            return;
+        }
+        let inventory = Inventory::scan(self.path.as_deref());
+        self.enricher.update(&previous.jobs, &inventory.jobs);
+        *self.inventory.write().expect("inventory lock poisoned") = Arc::new(inventory);
+    }
+
     fn current(&self) -> Arc<Inventory> {
         Arc::clone(&self.inventory.read().expect("inventory lock poisoned"))
     }
@@ -199,121 +126,93 @@ impl CommandCatalog {
             .collect();
         matches.sort_by_cached_key(|entry| (entry.name != prefix, rank(&entry.name)));
 
-        let mut state = self.state.lock().expect("command state lock poisoned");
+        let mut enrichments = self.enricher.lock();
         matches
             .into_iter()
             .take(limit)
             .map(|entry| {
                 let job = inventory.jobs.get(&entry.name);
-                let description = if job.is_some_and(|job| job.authored_description) {
-                    entry.description.clone()
-                } else {
-                    state
-                        .descriptions
-                        .get(&entry.name)
-                        .cloned()
-                        .unwrap_or_else(|| entry.description.clone())
-                };
-                let metadata_pending = enqueue_if_unsettled(&mut state, job, self.queue.as_ref());
-                let description_pending =
-                    metadata_pending && !job.is_some_and(|job| job.authored_description);
-
+                let pending = job.is_some_and(|job| enrichments.request(job));
                 CommandMatch {
                     name: entry.name.clone(),
-                    description,
-                    description_pending,
+                    description: describe(entry, job, &enrichments),
+                    description_pending: pending && !has_authored_description(job),
                 }
             })
             .collect()
     }
 
-    pub fn matching_options(&self, command: &str, prefix: &str) -> OptionMatches {
+    pub fn matching_options(&self, command: &str, prefix: &str) -> Matches<OptionMatch> {
+        self.matching_enrichment(command, |known| {
+            known
+                .options
+                .iter()
+                .filter(|option| option.spelling.starts_with(prefix))
+                .cloned()
+                .collect()
+        })
+    }
+
+    pub fn matching_subcommands(&self, command: &str, prefix: &str) -> Matches<SubcommandMatch> {
+        self.matching_enrichment(command, |known| {
+            known
+                .subcommands
+                .iter()
+                .filter(|subcommand| subcommand.name.starts_with(prefix))
+                .cloned()
+                .collect()
+        })
+    }
+
+    pub fn matching_values(
+        &self,
+        command: &str,
+        option: &str,
+        prefix: &str,
+    ) -> Matches<ValueMatch> {
+        self.matching_enrichment(command, |known| {
+            known
+                .option_values
+                .iter()
+                .find(|values| values.option == option)
+                .into_iter()
+                .flat_map(|values| &values.values)
+                .filter(|value| value.value.starts_with(prefix))
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Selects from what is known about `command`, which is queued for a lookup
+    /// if that has not happened yet.
+    fn matching_enrichment<T>(
+        &self,
+        command: &str,
+        select: impl FnOnce(&Enrichment) -> Vec<T>,
+    ) -> Matches<T> {
         let inventory = self.current();
         let Some(job) = inventory.jobs.get(command) else {
-            return OptionMatches {
+            return Matches {
                 entries: Vec::new(),
                 pending: false,
             };
         };
-        let mut state = self.state.lock().expect("command state lock poisoned");
-        let pending = enqueue_if_unsettled(&mut state, Some(job), self.queue.as_ref());
-        let entries = state
-            .options
-            .get(command)
-            .into_iter()
-            .flatten()
-            .filter(|option| option.spelling.starts_with(prefix))
-            .cloned()
-            .collect();
-        OptionMatches { entries, pending }
+        let mut enrichments = self.enricher.lock();
+        let pending = enrichments.request(job);
+        let entries = enrichments.get(command).map(select).unwrap_or_default();
+        Matches { entries, pending }
     }
 
-    pub fn matching_subcommands(&self, command: &str, prefix: &str) -> SubcommandMatches {
-        let inventory = self.current();
-        let Some(job) = inventory.jobs.get(command) else {
-            return SubcommandMatches {
-                entries: Vec::new(),
-                pending: false,
-            };
-        };
-        let mut state = self.state.lock().expect("command state lock poisoned");
-        let pending = enqueue_if_unsettled(&mut state, Some(job), self.queue.as_ref());
-        let entries = state
-            .subcommands
-            .get(command)
-            .into_iter()
-            .flatten()
-            .filter(|subcommand| subcommand.name.starts_with(prefix))
-            .cloned()
-            .collect();
-        SubcommandMatches { entries, pending }
-    }
-
-    pub fn matching_values(&self, command: &str, option: &str, prefix: &str) -> ValueMatches {
-        let inventory = self.current();
-        let Some(job) = inventory.jobs.get(command) else {
-            return ValueMatches {
-                entries: Vec::new(),
-                pending: false,
-            };
-        };
-        let mut state = self.state.lock().expect("command state lock poisoned");
-        let pending = enqueue_if_unsettled(&mut state, Some(job), self.queue.as_ref());
-        let entries = state
-            .option_values
-            .get(command)
-            .into_iter()
-            .flatten()
-            .find(|values| values.option == option)
-            .into_iter()
-            .flat_map(|values| &values.values)
-            .filter(|value| value.value.starts_with(prefix))
-            .cloned()
-            .collect();
-        ValueMatches { entries, pending }
-    }
-
+    /// Returns every command by name, without queueing any for enrichment.
     pub fn inventory(&self) -> Vec<CommandMatch> {
         let inventory = self.current();
-        let state = self.state.lock().expect("command state lock poisoned");
+        let enrichments = self.enricher.lock();
         inventory
             .entries
             .iter()
             .map(|entry| CommandMatch {
                 name: entry.name.clone(),
-                description: if inventory
-                    .jobs
-                    .get(&entry.name)
-                    .is_some_and(|job| job.authored_description)
-                {
-                    entry.description.clone()
-                } else {
-                    state
-                        .descriptions
-                        .get(&entry.name)
-                        .cloned()
-                        .unwrap_or_else(|| entry.description.clone())
-                },
+                description: describe(entry, inventory.jobs.get(&entry.name), &enrichments),
                 description_pending: false,
             })
             .collect()
@@ -351,95 +250,59 @@ impl CommandCatalog {
         let job = DescriptionJob {
             name: command.to_owned(),
             path: PathBuf::from(command),
-            fingerprint: ExecutableFingerprint {
-                path: PathBuf::from(command),
-                size: 0,
-                device: 0,
-                inode: 0,
-                mode: 0,
-                modified_secs: 0,
-                modified_nanos: 0,
-                changed_secs: 0,
-                changed_nanos: 0,
-            },
+            fingerprint: Default::default(),
             authored_description: true,
         };
-        let mut state = EnrichmentState::default();
-        state.options.insert(command.to_owned(), options);
-        state.subcommands.insert(command.to_owned(), subcommands);
-        state.option_values.insert(
-            command.to_owned(),
-            option_values
+        let enrichment = Enrichment {
+            description: None,
+            options,
+            subcommands,
+            option_values: option_values
                 .into_iter()
-                .map(|(option, values)| OptionValues { option, values })
+                .map(|(option, values)| enrichment::OptionValues { option, values })
                 .collect(),
-        );
-        state.settled.insert(command.to_owned());
+        };
         Self {
             inventory: RwLock::new(Arc::new(Inventory {
                 entries: vec![entry],
-                jobs: HashMap::from([(command.to_owned(), job)]),
+                jobs: [(command.to_owned(), job)].into(),
                 ..Inventory::default()
             })),
-            state: Arc::new(Mutex::new(state)),
+            enricher: Enricher::knowing(command, enrichment),
             ..Self::default()
         }
     }
 }
 
-fn enqueue_if_unsettled(
-    state: &mut EnrichmentState,
+/// Reviewed wording wins over parsed text, which wins over a generic fallback.
+fn describe(
+    entry: &CommandEntry,
     job: Option<&DescriptionJob>,
-    queue: Option<&SyncSender<DescriptionJob>>,
-) -> bool {
-    let (Some(job), Some(queue)) = (job, queue) else {
-        return false;
+    enrichments: &Enrichments,
+) -> String {
+    let parsed = if has_authored_description(job) {
+        None
+    } else {
+        enrichments
+            .get(&entry.name)
+            .and_then(|known| known.description.as_ref())
     };
-    if state.settled.contains(&job.name) {
-        return false;
-    }
-    if state.pending.insert(job.name.clone()) {
-        match queue.try_send(job.clone()) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => {
-                state.pending.remove(&job.name);
-            }
-            Err(TrySendError::Disconnected(_)) => {
-                state.pending.remove(&job.name);
-                state.settled.insert(job.name.clone());
-                return false;
-            }
-        }
-    }
-    true
+    parsed.unwrap_or(&entry.description).clone()
 }
 
-fn valid_subcommand_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_SUBCOMMAND_NAME_BYTES
-        && name.is_ascii()
-        && name.as_bytes()[0].is_ascii_alphanumeric()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'+'))
+fn has_authored_description(job: Option<&DescriptionJob>) -> bool {
+    job.is_some_and(|job| job.authored_description)
 }
 
-fn valid_value(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= MAX_VALUE_BYTES
-        && value.is_ascii()
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'+' | b'/')
-        })
+/// Bytes that names of commands and subcommands consist of.
+pub(crate) fn is_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'+')
 }
 
 #[cfg(test)]
 mod tests {
-    use super::enrichment::cache::{load_cache, save_cache};
-    use super::inventory::valid_name;
     use super::*;
     use std::sync::mpsc::sync_channel;
-    use std::time::Instant;
     use tempfile::tempdir;
 
     #[test]
@@ -465,7 +328,7 @@ mod tests {
 
     fn only_job(job: DescriptionJob) -> RwLock<Arc<Inventory>> {
         RwLock::new(Arc::new(Inventory {
-            jobs: HashMap::from([(job.name.clone(), job)]),
+            jobs: [(job.name.clone(), job)].into(),
             ..Inventory::default()
         }))
     }
@@ -503,8 +366,8 @@ mod tests {
         assert_eq!(listed(), ["zsg-one", "zsg-two"]);
 
         let remember = |name: &str| {
-            let mut state = catalog.state.lock().unwrap();
-            state.descriptions.insert(name.to_owned(), "old".to_owned());
+            let mut state = catalog.enricher.state.lock().unwrap();
+            state.known.insert(name.to_owned(), described("old"));
             state.settled.insert(name.to_owned());
         };
         remember("zsg-one");
@@ -512,10 +375,10 @@ mod tests {
         install("zsg-two", "a newer version");
         catalog.rescan_if_changed();
         {
-            let state = catalog.state.lock().unwrap();
+            let state = catalog.enricher.state.lock().unwrap();
             assert!(state.settled.contains("zsg-one"));
             assert!(!state.settled.contains("zsg-two"));
-            assert!(!state.descriptions.contains_key("zsg-two"));
+            assert!(!state.known.contains_key("zsg-two"));
         }
         std::fs::remove_file(bin.join("zsg-one")).unwrap();
         assert_eq!(listed(), ["zsg-two"]);
@@ -537,90 +400,26 @@ mod tests {
         assert_eq!(names, ["g", "git"]);
     }
 
-    #[test]
-    fn rejects_shell_metacharacters_in_names() {
-        assert!(valid_name("aws-vault"));
-        assert!(!valid_name("bad command"));
-        assert!(!valid_name("bad;command"));
-    }
-
-    #[test]
-    fn description_cache_round_trips() {
-        let directory = tempdir().unwrap();
-        let path = directory.path().join("descriptions.json");
-        let mut cache = DescriptionCache::default();
-        cache.entries.insert(
-            "tool".to_owned(),
-            CachedDescription {
-                fingerprint: ExecutableFingerprint {
-                    path: PathBuf::from("/usr/bin/tool"),
-                    size: 42,
-                    device: 1,
-                    inode: 2,
-                    mode: 0o100755,
-                    modified_secs: 3,
-                    modified_nanos: 4,
-                    changed_secs: 5,
-                    changed_nanos: 6,
-                },
-                checked_at_secs: 7,
-                description: Some("Inspect a tool".to_owned()),
-                options: vec![OptionMatch {
-                    spelling: "--verbose".to_owned(),
-                    description: "Show more detail".to_owned(),
-                }],
-                subcommands: vec![SubcommandMatch {
-                    name: "inspect".to_owned(),
-                    description: "Inspect a project".to_owned(),
-                }],
-                option_values: vec![OptionValues {
-                    option: "--color".to_owned(),
-                    values: vec![ValueMatch {
-                        value: "always".to_owned(),
-                        description: String::new(),
-                    }],
-                }],
-            },
-        );
-
-        save_cache(&path, &cache).unwrap();
-        let loaded = load_cache(&path);
-        assert_eq!(
-            loaded.entries["tool"].description.as_deref(),
-            Some("Inspect a tool")
-        );
-        assert_eq!(loaded.entries["tool"].fingerprint.size, 42);
-        assert_eq!(
-            loaded.entries["tool"].options,
-            [OptionMatch {
-                spelling: "--verbose".to_owned(),
-                description: "Show more detail".to_owned(),
-            }]
-        );
-        assert_eq!(loaded.entries["tool"].subcommands[0].name, "inspect");
-        assert_eq!(
-            loaded.entries["tool"].option_values[0].values[0].value,
-            "always"
-        );
+    fn described(description: &str) -> Enrichment {
+        Enrichment {
+            description: Some(description.to_owned()),
+            ..Enrichment::default()
+        }
     }
 
     #[test]
     fn authored_descriptions_remain_preferred_during_enrichment() {
         let job = test_job("cargo", true);
-        let mut state = EnrichmentState::default();
-        state
-            .descriptions
-            .insert("cargo".to_owned(), "Parsed description".to_owned());
         let catalog = CommandCatalog {
             inventory: RwLock::new(Arc::new(Inventory {
                 entries: vec![CommandEntry {
                     name: "cargo".to_owned(),
                     description: "Rust package manager and build tool".to_owned(),
                 }],
-                jobs: HashMap::from([("cargo".to_owned(), job)]),
+                jobs: [("cargo".to_owned(), job)].into(),
                 ..Inventory::default()
             })),
-            state: Arc::new(Mutex::new(state)),
+            enricher: Enricher::knowing("cargo", described("Parsed description")),
             ..CommandCatalog::default()
         };
 
@@ -632,28 +431,29 @@ mod tests {
 
     #[test]
     fn matches_cached_options_by_prefix_for_an_exact_command() {
-        let mut state = EnrichmentState::default();
-        state.settled.insert("tool".to_owned());
-        state.options.insert(
-            "tool".to_owned(),
-            vec![
-                OptionMatch {
-                    spelling: "--all".to_owned(),
-                    description: "Include all".to_owned(),
-                },
-                OptionMatch {
-                    spelling: "--color".to_owned(),
-                    description: "Control color".to_owned(),
-                },
-                OptionMatch {
-                    spelling: "-v".to_owned(),
-                    description: "Verbose".to_owned(),
-                },
-            ],
-        );
+        let options = vec![
+            OptionMatch {
+                spelling: "--all".to_owned(),
+                description: "Include all".to_owned(),
+            },
+            OptionMatch {
+                spelling: "--color".to_owned(),
+                description: "Control color".to_owned(),
+            },
+            OptionMatch {
+                spelling: "-v".to_owned(),
+                description: "Verbose".to_owned(),
+            },
+        ];
         let catalog = CommandCatalog {
             inventory: only_job(test_job("tool", false)),
-            state: Arc::new(Mutex::new(state)),
+            enricher: Enricher::knowing(
+                "tool",
+                Enrichment {
+                    options,
+                    ..Enrichment::default()
+                },
+            ),
             ..CommandCatalog::default()
         };
 
@@ -668,9 +468,11 @@ mod tests {
     fn unsettled_options_report_pending_without_blocking_on_a_full_queue() {
         let (sender, _receiver) = sync_channel(1);
         sender.try_send(test_job("queued", false)).unwrap();
+        let mut enricher = Enricher::default();
+        enricher.queue = Some(sender);
         let catalog = CommandCatalog {
             inventory: only_job(test_job("tool", false)),
-            queue: Some(sender),
+            enricher,
             ..CommandCatalog::default()
         };
         let started = Instant::now();
@@ -686,17 +488,7 @@ mod tests {
         DescriptionJob {
             name: name.to_owned(),
             path: PathBuf::from(format!("/usr/bin/{name}")),
-            fingerprint: ExecutableFingerprint {
-                path: PathBuf::from(format!("/usr/bin/{name}")),
-                size: 1,
-                device: 1,
-                inode: 1,
-                mode: 0o100755,
-                modified_secs: 1,
-                modified_nanos: 1,
-                changed_secs: 1,
-                changed_nanos: 1,
-            },
+            fingerprint: Default::default(),
             authored_description,
         }
     }

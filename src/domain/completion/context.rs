@@ -1,6 +1,7 @@
 //! Conservative recognition of root-option, subcommand, and option-value
 //! contexts. Each parser returns `None` for anything involving shell syntax.
 
+use crate::catalog::is_name_byte;
 use crate::domain::valid_command_prefix;
 
 pub(crate) fn option_context(buffer: &str) -> Option<(&str, &str)> {
@@ -72,10 +73,7 @@ fn safe_structured_buffer(buffer: &str) -> bool {
 
 fn valid_structured_prefix(prefix: &str) -> bool {
     prefix.is_empty()
-        || (prefix.as_bytes()[0].is_ascii_alphanumeric()
-            && prefix.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'+')
-            }))
+        || (prefix.as_bytes()[0].is_ascii_alphanumeric() && prefix.bytes().all(is_name_byte))
 }
 
 fn valid_option_context_spelling(option: &str) -> bool {

@@ -5,10 +5,22 @@
 
 use std::collections::HashSet;
 
-use super::super::{
-    MAX_OPTION_COUNT, MAX_OPTION_SPELLING_BYTES, MAX_SUBCOMMAND_COUNT, MAX_VALUE_COUNT,
-    OptionMatch, OptionValues, SubcommandMatch, ValueMatch, valid_subcommand_name, valid_value,
+use super::Enrichment;
+use super::model::{
+    MAX_OPTION_COUNT, MAX_SUBCOMMAND_COUNT, MAX_VALUE_COUNT, OptionMatch, OptionValues,
+    SubcommandMatch, ValueMatch, valid_option_spelling, valid_subcommand_name, valid_value,
 };
+
+/// Parses everything but the description, whose place differs between man pages
+/// and `--help` output.
+pub(super) fn parse_enrichment(description: Option<String>, output: &str) -> Enrichment {
+    Enrichment {
+        description,
+        options: parse_options(output),
+        subcommands: parse_subcommands(output),
+        option_values: parse_option_values(output),
+    }
+}
 
 pub(super) fn parse_man_description(name: &str, output: &str) -> Option<String> {
     let mut name_section = false;
@@ -81,7 +93,7 @@ pub(super) fn parse_help_description(name: &str, output: &str) -> Option<String>
     None
 }
 
-pub(super) fn parse_options(output: &str) -> Vec<OptionMatch> {
+fn parse_options(output: &str) -> Vec<OptionMatch> {
     let mut entries: Vec<OptionMatch> = Vec::new();
     let mut in_options = false;
     let mut section_indent = 0;
@@ -163,7 +175,7 @@ pub(super) fn parse_options(output: &str) -> Vec<OptionMatch> {
     entries
 }
 
-pub(super) fn parse_subcommands(output: &str) -> Vec<SubcommandMatch> {
+fn parse_subcommands(output: &str) -> Vec<SubcommandMatch> {
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
     let mut in_commands = false;
@@ -221,7 +233,7 @@ pub(super) fn parse_subcommands(output: &str) -> Vec<SubcommandMatch> {
     entries
 }
 
-pub(super) fn parse_subcommand_declaration(line: &str) -> Option<(Vec<String>, String)> {
+fn parse_subcommand_declaration(line: &str) -> Option<(Vec<String>, String)> {
     let bytes = line.as_bytes();
     let column = bytes
         .windows(2)
@@ -245,7 +257,7 @@ pub(super) fn parse_subcommand_declaration(line: &str) -> Option<(Vec<String>, S
     Some((names, sanitize_description(description).unwrap_or_default()))
 }
 
-pub(super) fn parse_option_values(output: &str) -> Vec<OptionValues> {
+fn parse_option_values(output: &str) -> Vec<OptionValues> {
     let mut entries = Vec::new();
     let mut in_options = false;
     let mut section_indent = 0;
@@ -311,7 +323,7 @@ pub(super) fn parse_option_values(output: &str) -> Vec<OptionValues> {
     entries
 }
 
-pub(super) fn insert_option_values(
+fn insert_option_values(
     entries: &mut Vec<OptionValues>,
     options: &[String],
     values: Vec<ValueMatch>,
@@ -349,7 +361,7 @@ pub(super) fn insert_option_values(
     }
 }
 
-pub(super) fn documented_values(line: &str) -> (Vec<ValueMatch>, bool) {
+fn documented_values(line: &str) -> (Vec<ValueMatch>, bool) {
     let lower = line.to_ascii_lowercase();
     for marker in ["possible values:", "possible value:"] {
         if let Some(index) = lower.find(marker) {
@@ -385,7 +397,7 @@ pub(super) fn documented_values(line: &str) -> (Vec<ValueMatch>, bool) {
     (Vec::new(), false)
 }
 
-pub(super) fn parse_value_list(values: &str, separator: char) -> Vec<ValueMatch> {
+fn parse_value_list(values: &str, separator: char) -> Vec<ValueMatch> {
     values
         .split(separator)
         .filter_map(|value| {
@@ -401,7 +413,7 @@ pub(super) fn parse_value_list(values: &str, separator: char) -> Vec<ValueMatch>
         .collect()
 }
 
-pub(super) fn documented_value_bullet(line: &str) -> Option<ValueMatch> {
+fn documented_value_bullet(line: &str) -> Option<ValueMatch> {
     let line = line.strip_prefix('-')?.trim_start();
     let (value, description) = line
         .split_once(':')
@@ -415,12 +427,12 @@ pub(super) fn documented_value_bullet(line: &str) -> Option<ValueMatch> {
     })
 }
 
-pub(super) struct ParsedOptionDeclaration {
+struct ParsedOptionDeclaration {
     spellings: Vec<String>,
     description: Option<String>,
 }
 
-pub(super) fn parse_option_declaration(line: &str) -> Option<ParsedOptionDeclaration> {
+fn parse_option_declaration(line: &str) -> Option<ParsedOptionDeclaration> {
     if !line.starts_with('-') {
         return None;
     }
@@ -509,7 +521,7 @@ pub(super) fn parse_option_declaration(line: &str) -> Option<ParsedOptionDeclara
     })
 }
 
-pub(super) fn option_spelling_at(line: &str, position: usize) -> Option<(&str, usize)> {
+fn option_spelling_at(line: &str, position: usize) -> Option<(&str, usize)> {
     let bytes = line.as_bytes();
     if bytes.get(position) != Some(&b'-') {
         return None;
@@ -545,27 +557,7 @@ pub(super) fn option_spelling_at(line: &str, position: usize) -> Option<(&str, u
     Some((spelling, end))
 }
 
-pub(super) fn valid_option_spelling(spelling: &str) -> bool {
-    if !spelling.is_ascii()
-        || spelling.len() > MAX_OPTION_SPELLING_BYTES
-        || !spelling.starts_with('-')
-    {
-        return false;
-    }
-    let bytes = spelling.as_bytes();
-    if bytes.get(1) == Some(&b'-') {
-        bytes.len() >= 3
-            && bytes[2].is_ascii_alphanumeric()
-            && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
-            && bytes[2..]
-                .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    } else {
-        bytes.len() == 2 && bytes[1].is_ascii_alphanumeric()
-    }
-}
-
-pub(super) fn option_line_has_unsafe_data(line: &str) -> bool {
+fn option_line_has_unsafe_data(line: &str) -> bool {
     let characters: Vec<_> = line.chars().collect();
     characters.iter().enumerate().any(|(index, &character)| {
         if is_directional_format(character) {
@@ -581,7 +573,7 @@ pub(super) fn option_line_has_unsafe_data(line: &str) -> bool {
     })
 }
 
-pub(super) fn is_option_argument(token: &str) -> bool {
+fn is_option_argument(token: &str) -> bool {
     let token = token
         .strip_prefix('<')
         .and_then(|token| token.strip_suffix('>'))
@@ -599,13 +591,13 @@ pub(super) fn is_option_argument(token: &str) -> bool {
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
-pub(super) fn skip_ascii_spaces(bytes: &[u8], position: &mut usize) {
+fn skip_ascii_spaces(bytes: &[u8], position: &mut usize) {
     while bytes.get(*position).is_some_and(u8::is_ascii_whitespace) {
         *position += 1;
     }
 }
 
-pub(super) fn is_options_heading(line: &str) -> bool {
+fn is_options_heading(line: &str) -> bool {
     matches!(
         line.trim_end_matches(':').to_ascii_lowercase().as_str(),
         "option"
@@ -618,7 +610,7 @@ pub(super) fn is_options_heading(line: &str) -> bool {
     )
 }
 
-pub(super) fn is_commands_heading(line: &str) -> bool {
+fn is_commands_heading(line: &str) -> bool {
     let has_colon = line.ends_with(':');
     let heading = line.trim_end_matches(':');
     let lower = heading.to_ascii_lowercase();
@@ -633,7 +625,7 @@ pub(super) fn is_commands_heading(line: &str) -> bool {
     ) || heading_shape && lower.ends_with(" commands")
 }
 
-pub(super) fn is_section_heading(line: &str) -> bool {
+fn is_section_heading(line: &str) -> bool {
     let heading = line.trim_end_matches(':');
     let lower = heading.to_ascii_lowercase();
     if matches!(
@@ -663,14 +655,14 @@ pub(super) fn is_section_heading(line: &str) -> bool {
             .all(|character| !character.is_ascii_alphabetic() || character.is_ascii_uppercase())
 }
 
-pub(super) fn clean_lines(output: &str) -> impl Iterator<Item = String> + '_ {
+fn clean_lines(output: &str) -> impl Iterator<Item = String> + '_ {
     output
         .lines()
         .filter_map(clean_line)
         .map(|line| line.trim().to_owned())
 }
 
-pub(super) fn clean_line(line: &str) -> Option<String> {
+fn clean_line(line: &str) -> Option<String> {
     let mut clean = String::with_capacity(line.len());
     let mut escape = 0;
     for character in line.chars() {
@@ -718,7 +710,7 @@ pub(super) fn sanitize_description(description: &str) -> Option<String> {
     Some(clean)
 }
 
-pub(super) fn is_directional_format(character: char) -> bool {
+fn is_directional_format(character: char) -> bool {
     matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 

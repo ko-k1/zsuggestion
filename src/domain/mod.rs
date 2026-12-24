@@ -12,7 +12,7 @@ mod fuzzy;
 
 use anyhow::{Result, bail};
 
-use crate::catalog::CommandCatalog;
+use crate::catalog::{CommandCatalog, is_name_byte};
 use crate::config::Settings;
 use crate::persistence::Store;
 
@@ -139,11 +139,7 @@ pub fn complete(
 /// Accepts the start of a command name. Names may contain dots (`python3.14`,
 /// `mkfs.ext4`), but a leading dot starts a path or the `.` builtin.
 pub(crate) fn valid_command_prefix(buffer: &str) -> bool {
-    !buffer.is_empty()
-        && !buffer.starts_with('.')
-        && buffer
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'+'))
+    !buffer.is_empty() && !buffer.starts_with('.') && buffer.bytes().all(is_name_byte)
 }
 
 #[cfg(test)]
