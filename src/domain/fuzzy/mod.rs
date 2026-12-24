@@ -68,6 +68,7 @@ pub fn fuzzy(
         replace_end_byte: 0,
         candidates,
         enrichment_pending: false,
+        used_words: Vec::new(),
     })
 }
 

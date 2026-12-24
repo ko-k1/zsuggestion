@@ -71,6 +71,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   typeset -ga _ZSUGGESTION_DAEMON_DESCRIPTIONS=()
   typeset -ga _ZSUGGESTION_DAEMON_KINDS=()
   typeset -ga _ZSUGGESTION_DAEMON_SOURCES=()
+  typeset -ga _ZSUGGESTION_USED_WORDS=()
   typeset -ga _ZSUGGESTION_NATIVE_ACCEPTS=()
   typeset -ga _ZSUGGESTION_NATIVE_DISPLAYS=()
   typeset -ga _ZSUGGESTION_NATIVE_DESCRIPTIONS=()
@@ -1024,6 +1025,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     _ZSUGGESTION_DAEMON_DESCRIPTIONS=()
     _ZSUGGESTION_DAEMON_KINDS=()
     _ZSUGGESTION_DAEMON_SOURCES=()
+    _ZSUGGESTION_USED_WORDS=()
     _ZSUGGESTION_NATIVE_ACCEPTS=()
     _ZSUGGESTION_NATIVE_DISPLAYS=()
     _ZSUGGESTION_NATIVE_DESCRIPTIONS=()
@@ -1044,6 +1046,19 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       history) REPLY=5 ;;
       *) REPLY=4 ;;
     esac
+  }
+
+  # Sets REPLY to the place of the row $1 among the words used at the cursor:
+  # 0 when it repeats the typed text, 1 for the best used word, 999 for a word
+  # that was never used. The daemon orders its own rows by the same rule. Zsh
+  # offers flags that take a value with a trailing `=`.
+  _zsuggestion_used_rank() {
+    local typed="$_ZSUGGESTION_MENU_REQUEST_BUFFER" word
+    REPLY=0
+    [[ "$1" == "$typed" ]] && return 0
+    word="${1#"${typed%"${typed##*[[:space:]]}"}"}"
+    REPLY=${_ZSUGGESTION_USED_WORDS[(Ie)${${word%%[[:space:]]*}%=}]}
+    (( REPLY )) || REPLY=999
   }
 
   # Succeeds when $1 contains shell syntax outside quotes that the daemon's
@@ -1109,7 +1124,8 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     (( $2 )) && REPLY="${REPLY%%/##}"
   }
 
-  # Stable insertion sort of the menu rows by _zsuggestion_candidate_rank.
+  # Stable insertion sort of the menu rows by _zsuggestion_candidate_rank, and
+  # for commands, options, subcommands, and values also by their use.
   _zsuggestion_menu_sort() {
     if (( ${#_ZSUGGESTION_MENU_ACCEPTS} > 1 )); then
       local -a ranks perm sorted_accepts sorted_displays sorted_descriptions sorted_kinds sorted_sources
@@ -1119,7 +1135,12 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         _zsuggestion_candidate_rank \
           "${_ZSUGGESTION_MENU_KINDS[$rank_index]}" \
           "${_ZSUGGESTION_MENU_SOURCES[$rank_index]}"
-        ranks+=("$REPLY")
+        moving_rank=$(( REPLY * 1000 ))
+        if (( moving_rank <= 1000 )); then
+          _zsuggestion_used_rank "${_ZSUGGESTION_MENU_DISPLAYS[$rank_index]}"
+          (( moving_rank += REPLY ))
+        fi
+        ranks+=("$moving_rank")
       done
       perm=()
       for (( rank_index = 1; rank_index <= ${#ranks}; rank_index++ )); do
@@ -1188,8 +1209,12 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
       fi
       (( ${_ZSUGGESTION_MENU_DISPLAYS[(Ie)$display]} )) && continue
       # The budget limits appended rows only; replacing a history row above
-      # adds nothing, so it runs even when the daemon filled the menu.
-      (( ${#_ZSUGGESTION_MENU_ACCEPTS} >= limit )) && continue
+      # adds nothing, so it runs even when the daemon filled the menu. Used
+      # words are few and lead the list, so they are never left out.
+      if (( ${#_ZSUGGESTION_MENU_ACCEPTS} >= limit )); then
+        _zsuggestion_used_rank "$display"
+        (( REPLY < 999 )) || continue
+      fi
       _ZSUGGESTION_MENU_ACCEPTS+=("${_ZSUGGESTION_NATIVE_ACCEPTS[$index]}")
       _ZSUGGESTION_MENU_DISPLAYS+=("$display")
       _ZSUGGESTION_MENU_DESCRIPTIONS+=("${_ZSUGGESTION_NATIVE_DESCRIPTIONS[$index]}")
@@ -1244,7 +1269,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   }
 
   _zsuggestion_menu_request_ready() {
-    local fd="$1" accept display description kind source pending response_pending
+    local fd="$1" accept display description kind source pending response_pending used
     local any_pending=0
     local -a accepts displays descriptions kinds sources
     # Stale fd: whoever replaced it already unregistered and closed it. zle can
@@ -1266,6 +1291,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     if IFS= read -r -u "$fd" -d '' response_pending && [[ "$response_pending" == true ]]; then
       any_pending=1
     fi
+    IFS= read -r -u "$fd" -d '' used
     while IFS= read -r -u "$fd" -d '' accept &&
           IFS= read -r -u "$fd" -d '' display &&
           IFS= read -r -u "$fd" -d '' description &&
@@ -1288,6 +1314,8 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     _ZSUGGESTION_DAEMON_DESCRIPTIONS=("${descriptions[@]}")
     _ZSUGGESTION_DAEMON_KINDS=("${kinds[@]}")
     _ZSUGGESTION_DAEMON_SOURCES=("${sources[@]}")
+    _ZSUGGESTION_USED_WORDS=()
+    [[ -n "$used" ]] && _ZSUGGESTION_USED_WORDS=("${(@s: :)used}")
     (( any_pending )) && _ZSUGGESTION_MENU_REFRESH_TICKS=5 || _ZSUGGESTION_MENU_REFRESH_TICKS=0
     (( _ZSUGGESTION_MENU_REFRESH_TICKS > 0 )) && _zsuggestion_menu_start_ticker
     if (( ! _ZSUGGESTION_FUZZY_ACTIVE && ${#accepts} == 0 &&
@@ -1421,7 +1449,8 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
           esac
           (( __zsuggestion_index++ ))
         done
-        if (( __zsuggestion_passthrough || ${#__zsuggestion_accepts} >= __ZSUGGESTION_NATIVE_LIMIT__ )); then
+        if (( __zsuggestion_passthrough ||
+              ( ${#__zsuggestion_accepts} >= __ZSUGGESTION_NATIVE_LIMIT__ && ! ${#_ZSUGGESTION_USED_WORDS} ) )); then
           builtin compadd "$@"
           return
         fi
@@ -1437,6 +1466,11 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
            (( __zsuggestion_original_current <= 1 || ${funcstack[(I)_command_names]} )); then
           __zsuggestion_hits=( "${(@o)__zsuggestion_hits}" )
         fi
+
+        # The row limit does not apply to words that were used before: they lead
+        # the menu, wherever Zsh lists them.
+        local -a __zsuggestion_used_hits
+        __zsuggestion_used_hits=( "${(@)__zsuggestion_hits:*_ZSUGGESTION_USED_WORDS}" )
 
         # The completed word is IPREFIX, -i, -P, -p, the match, then -s, -S,
         # -I. Prefixes are kept (path_files completes "src/m" with -p src/ and
@@ -1455,8 +1489,11 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
              [[ -z "$__zsuggestion_word_prefix" ||
                 "${__zsuggestion_original_lbuffer[$(( __zsuggestion_base_length + 1 )),-1]}" == "$__zsuggestion_word_prefix" ]]; then
             for (( __zsuggestion_hit_index = 1; __zsuggestion_hit_index <= ${#__zsuggestion_hits}; __zsuggestion_hit_index++ )); do
-              (( ${#__zsuggestion_accepts} < __ZSUGGESTION_NATIVE_LIMIT__ )) || break
               __zsuggestion_match="${__zsuggestion_hits[$__zsuggestion_hit_index]}"
+              if (( ${#__zsuggestion_accepts} >= __ZSUGGESTION_NATIVE_LIMIT__ )); then
+                (( ${#__zsuggestion_used_hits} )) || break
+                (( ${__zsuggestion_used_hits[(Ie)$__zsuggestion_match]} )) || continue
+              fi
               [[ -n "$__zsuggestion_match" && "${(q)__zsuggestion_match}" == "$__zsuggestion_match" ]] || continue
               __zsuggestion_full="${__zsuggestion_base}${__zsuggestion_insert_prefix}${__zsuggestion_match}${__zsuggestion_hidden_suffix}${__zsuggestion_added_suffix}${__zsuggestion_ignored_suffix}"
               # compadd -f appends "/" to directories itself; mirror it so the
@@ -1727,7 +1764,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         --query "$_ZSUGGESTION_FUZZY_QUERY" \
         --scope "$_ZSUGGESTION_FUZZY_SCOPE" \
         --cwd "$cwd" \
-        --format zsh-v3 2>/dev/null)
+        --format zsh-v4 2>/dev/null)
     else
       _zsuggestion_alias_args "$buffer"
       alias_args=("${reply[@]}")
@@ -1736,7 +1773,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         --cursor "$cursor" \
         --cwd "$cwd" \
         "${alias_args[@]}" \
-        --format zsh-v3 2>/dev/null)
+        --format zsh-v4 2>/dev/null)
     fi
     _ZSUGGESTION_MENU_REQUEST_FD="$query_fd"
     zle -F "$query_fd" _zsuggestion_menu_request_ready

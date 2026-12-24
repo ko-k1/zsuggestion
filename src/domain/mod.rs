@@ -32,6 +32,8 @@ const MAX_BUFFER_BYTES: usize = 64 * 1024;
 /// Recorded lines considered for one completion, best first. Most of them may
 /// be rejected (missing paths, duplicates) before the history list is full.
 const HISTORY_WINDOW: usize = 1024;
+/// Used words sent with one completion.
+const USED_WORD_LIMIT: usize = 64;
 
 #[allow(clippy::too_many_arguments)]
 pub fn complete(
@@ -78,6 +80,7 @@ pub fn complete(
         settings.history.successful_first,
     )?;
     let usage = Usage::at_cursor(buffer, &recorded);
+    response.used_words = usage.words(USED_WORD_LIMIT);
 
     // Tier 1: shell aliases and installed commands — highest confidence.
     let commands_found = command_tier(buffer, aliases, commands, &usage, limit);

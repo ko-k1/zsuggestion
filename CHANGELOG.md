@@ -30,10 +30,10 @@ headings that have no entries for a release.
   entries match, `Down` past the last suggestion opens them, and each is shown
   as a whole command. History opens by itself only when nothing else matches,
   and no longer flashes up before flags and subcommands arrive.
-- Commands and aliases you used most recently are listed first, and so are
-  flags and subcommands known from a program's documentation. Previously they
-  were cut to the first few in alphabetical or documented order, so typing `g`
-  could leave out `git` entirely.
+- Commands, aliases, flags, and subcommands you used most recently are listed
+  first, including those that come from Zsh completion, such as the subcommands
+  of `git`. Previously they were cut to the first few in alphabetical or
+  documented order, so typing `g` could leave out `git` entirely.
 - History entries used in the current directory are listed first, then the most
   recent ones, and entries that failed the only time they ran come last in each
   group. The same order decides which commands and subcommands lead their list.

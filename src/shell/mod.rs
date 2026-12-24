@@ -218,6 +218,55 @@ print -r -- "${{(j:,:)_ZSUGGESTION_MENU_ACCEPTS}}"
     }
 
     #[test]
+    fn used_words_lead_native_rows() {
+        let Ok(zsh) = which_zsh() else { return };
+        let integration = zsh_integration(&Settings::default()).unwrap();
+        let start = integration
+            .find("  _zsuggestion_candidate_rank() {")
+            .unwrap();
+        let end = integration.find("  _zsuggestion_menu_publish() {").unwrap();
+        let script = format!(
+            r#"{helpers}
+rows() {{
+  _ZSUGGESTION_MENU_REQUEST_BUFFER="$1"; local limit=$2; shift 2
+  _ZSUGGESTION_MENU_DISPLAYS=("$_ZSUGGESTION_MENU_REQUEST_BUFFER"src/)
+  _ZSUGGESTION_MENU_ACCEPTS=(src/); _ZSUGGESTION_MENU_DESCRIPTIONS=('')
+  _ZSUGGESTION_MENU_KINDS=(directory); _ZSUGGESTION_MENU_SOURCES=(filesystem)
+  _ZSUGGESTION_NATIVE_DISPLAYS=("$@"); _ZSUGGESTION_NATIVE_ACCEPTS=("$@")
+  _ZSUGGESTION_NATIVE_DESCRIPTIONS=("$@")
+  _ZSUGGESTION_NATIVE_KINDS=("${{@/*/subcommand}}")
+  _zsuggestion_menu_merge_native $limit
+  _zsuggestion_menu_sort
+  print -r -- "${{(j:,:)_ZSUGGESTION_MENU_DISPLAYS}}"
+}}
+_ZSUGGESTION_USED_WORDS=(push status src/)
+rows 'git ' 9 'git add' 'git am' 'git push' 'git status'
+rows 'git ' 2 'git add' 'git am' 'git push' 'git status'
+_ZSUGGESTION_USED_WORDS=(prune push)
+rows 'git p' 9 'git pull' 'git push' 'git prune' 'git p'
+_ZSUGGESTION_USED_WORDS=(--stat)
+rows 'git log --' 9 'git log --all' 'git log --stat='
+_ZSUGGESTION_USED_WORDS=()
+rows 'git ' 9 'git add' 'git am'
+"#,
+            helpers = &integration[start..end]
+        );
+        let output = std::process::Command::new(zsh)
+            .args(["-f", "-c", &script])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "git push,git status,git add,git am,git src/\n\
+             git push,git status,git add,git src/\n\
+             git p,git prune,git push,git pull,git psrc/\n\
+             git log --stat=,git log --all,git log --src/\n\
+             git add,git am,git src/\n"
+        );
+    }
+
+    #[test]
     fn search_results_keep_their_order() {
         let Ok(zsh) = which_zsh() else { return };
         let integration = zsh_integration(&Settings::default()).unwrap();
@@ -392,7 +441,7 @@ rows 'option history' 'a h1'; move 2 'option option' 'a b'
         assert!(integration.contains("bindkey '^@' zsuggestion-complete"));
         assert!(integration.contains("Ctrl-Space full"));
         assert!(integration.contains("bindkey '^[[Z' zsuggestion-shift-tab"));
-        assert!(integration.contains("--format zsh-v3"));
+        assert!(integration.contains("--format zsh-v4"));
         assert!(integration.contains("_ZSUGGESTION_MENU_REFRESH_TICKS=5"));
         assert!(integration.contains("zle -C zsuggestion-native-capture"));
         assert!(

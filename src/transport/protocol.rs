@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RequestEnvelope {
@@ -92,6 +92,9 @@ pub struct CompletionResponse {
     pub replace_end_byte: usize,
     pub candidates: Vec<Candidate>,
     pub enrichment_pending: bool,
+    /// Words that recorded lines have at the cursor, best first. The frontend
+    /// ranks rows by them that only the shell's own completion knows.
+    pub used_words: Vec<String>,
 }
 
 impl CompletionResponse {
@@ -101,6 +104,7 @@ impl CompletionResponse {
             replace_end_byte: cursor_byte,
             candidates: Vec::new(),
             enrichment_pending: false,
+            used_words: Vec::new(),
         }
     }
 }

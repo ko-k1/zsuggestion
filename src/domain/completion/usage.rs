@@ -6,6 +6,8 @@ use super::tiers::filesystem::current_argument_start;
 use crate::persistence::HistoryCandidate;
 use crate::transport::protocol::Candidate;
 
+const MAX_WORD_BYTES: usize = 128;
+
 /// Rank of the words that recorded command lines have at the cursor.
 ///
 /// Commands, options, subcommands, and values are ordered by it, so a row that
@@ -22,8 +24,13 @@ impl Usage {
         let mut ranks = HashMap::new();
         for (rank, history) in recorded.iter().enumerate() {
             let word = first_word(history.command.get(start..).unwrap_or_default());
-            if !word.is_empty() && !ranks.contains_key(word) {
-                ranks.insert(word.to_owned(), rank);
+            // `--color=auto` also is a use of `--color`.
+            let option = word.split_once('=').map(|(option, _)| option);
+            let option = option.filter(|option| option.starts_with('-'));
+            for word in [Some(word), option].into_iter().flatten() {
+                if !word.is_empty() && !ranks.contains_key(word) {
+                    ranks.insert(word.to_owned(), rank);
+                }
             }
         }
         Self(ranks)
@@ -36,6 +43,22 @@ impl Usage {
 
     pub(crate) fn contains(&self, word: &str) -> bool {
         self.0.contains_key(word)
+    }
+
+    /// Returns up to `limit` words, best first. Overlong words are left out:
+    /// no command, option, subcommand, or value is that long.
+    pub(crate) fn words(&self, limit: usize) -> Vec<String> {
+        let mut words: Vec<_> = self
+            .0
+            .iter()
+            .filter(|(word, _)| word.len() <= MAX_WORD_BYTES)
+            .collect();
+        words.sort_unstable_by_key(|(word, rank)| (**rank, *word));
+        words
+            .into_iter()
+            .take(limit)
+            .map(|(word, _)| word.clone())
+            .collect()
     }
 
     /// Orders rows by an exact match of `buffer`, then by use. Rows that
@@ -85,5 +108,10 @@ mod tests {
         assert_eq!(subcommands.rank("status"), 0);
         assert_eq!(subcommands.rank("log"), 1);
         assert!(subcommands.rank("log") < subcommands.rank("add"));
+        assert_eq!(subcommands.words(8), ["status", "log"]);
+        assert_eq!(subcommands.words(1), ["status"]);
+
+        let options = Usage::at_cursor("ls --", &recorded(&["ls --color=auto", "ls --all"]));
+        assert_eq!(options.words(8), ["--color", "--color=auto", "--all"]);
     }
 }

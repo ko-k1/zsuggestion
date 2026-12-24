@@ -6,6 +6,8 @@
 //! - `zsh`: per candidate `insert, display, description, kind, source`.
 //! - `zsh-v2`: as `zsh`, plus a trailing `description_pending` boolean.
 //! - `zsh-v3`: as `zsh-v2`, preceded by one `enrichment_pending` boolean.
+//! - `zsh-v4`: as `zsh-v3`, with the used words, separated by spaces, after that
+//!   boolean.
 
 use std::io::Write;
 
@@ -23,6 +25,7 @@ pub enum OutputFormat {
     Zsh,
     ZshV2,
     ZshV3,
+    ZshV4,
 }
 
 /// Writes `completion` to `output` in the requested `format`.
@@ -41,10 +44,13 @@ pub fn write_completion(
                 output.write_all(candidate.accept_text.as_bytes())?;
             }
         }
-        OutputFormat::Zsh | OutputFormat::ZshV2 | OutputFormat::ZshV3 => {
+        OutputFormat::Zsh | OutputFormat::ZshV2 | OutputFormat::ZshV3 | OutputFormat::ZshV4 => {
             let with_pending = format != OutputFormat::Zsh;
-            if format == OutputFormat::ZshV3 {
+            if matches!(format, OutputFormat::ZshV3 | OutputFormat::ZshV4) {
                 write_field(output, bool_str(completion.enrichment_pending))?;
+            }
+            if format == OutputFormat::ZshV4 {
+                write_field(output, &completion.used_words.join(" "))?;
             }
             for candidate in &completion.candidates {
                 for field in [
@@ -93,6 +99,7 @@ mod tests {
                 source: CandidateSource::Command,
             }],
             enrichment_pending: false,
+            used_words: vec!["status".to_owned(), "log".to_owned()],
         }
     }
 
@@ -115,6 +122,10 @@ mod tests {
         assert_eq!(
             render(OutputFormat::ZshV3),
             b"false\0t\0git\0version control\0command\0command\0true\0"
+        );
+        assert_eq!(
+            render(OutputFormat::ZshV4),
+            b"false\0status log\0t\0git\0version control\0command\0command\0true\0"
         );
     }
 

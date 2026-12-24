@@ -92,18 +92,20 @@ installed commands, then per-command options, subcommands, and values, then
 directories and files, followed by remaining native candidates. The daemon
 orders commands, options, subcommands, and values by an exact match, then in
 the order recorded history lists their use at that position, then by provider
-order, and applies the tier budget afterwards. Native rows of the same kind
-follow them in Zsh's order. Recorded history sorts last and forms a separate
-list: the popup draws only the list that holds the selection, so history rows
-never appear among regular ones. Moving past the last regular row opens the
-history list, whose rows show whole command lines; the regular footer shows its
-size. While native completion is pending and no regular row is known, history
-is held back for about 300 ms, so it does not stand in for flags or subcommands
-that are about to arrive. Fuzzy search ranks all sources together and stays a
-single list in order of match quality; among equally good matches, commands in
-use precede history, which precedes other commands. When rows change while the
-user is choosing, the selection follows the row they moved to. A history row
-that duplicates a regular suggestion of any kind, including a native one, is
+order, and applies the tier budget afterwards. It also sends the words used at
+that position, so that the frontend ranks native rows of the same kind among
+them; unused native rows follow in Zsh's order. The limit on native rows does
+not apply to used words. Recorded history sorts last and forms a separate list:
+the popup draws only the list that holds the selection, so history rows never
+appear among regular ones. Moving past the last regular row opens the history
+list, whose rows show whole command lines; the regular footer shows its size.
+While native completion is pending and no regular row is known, history is held
+back for about 300 ms, so it does not stand in for flags or subcommands that
+are about to arrive. Fuzzy search ranks all sources together and stays a single
+list in order of match quality; among equally good matches, commands in use
+precede history, which precedes other commands. When rows change while the user
+is choosing, the selection follows the row they moved to. A history row that
+duplicates a regular suggestion of any kind, including a native one, is
 replaced by the regular row, and an entry that is only a command name is never
 listed as history outside `Ctrl-R`. Duplicates ignore trailing whitespace and,
 for commands whose operands are paths, a trailing `/`; other commands (such as

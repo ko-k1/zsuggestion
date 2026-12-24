@@ -461,6 +461,11 @@ _zsuggestion_test_slow() {{
   compadd slow-value
 }}
 compdef _zsuggestion_test_slow zsuggestion-slow-fixture
+_zsuggestion_test_many() {{
+  local -a tasks=(task-{{001..150}})
+  _describe -t commands task tasks
+}}
+compdef _zsuggestion_test_many zsuggestion-many-fixture
 _zsuggestion_test_file() {{
   compadd {preview_file} {preview_file_two}
 }}
@@ -925,6 +930,29 @@ fn selection_follows_its_row_when_native_results_arrive() {
     session.dump_state();
     let fields = session.read_state_fields();
     assert_eq!(fields[3].trim_end(), selected, "Tab filled another row");
+
+    session.clear_line();
+}
+
+#[test]
+fn used_subcommands_lead_native_rows() {
+    let session = ZleSession::new();
+    // Zsh lists this one far behind the rows that the menu takes from it.
+    session.record_command(
+        "zsuggestion-many-fixture task-140",
+        session.temporary.path(),
+        0,
+        "used-test",
+    );
+    session.send_keys_literal("zsuggestion-many-fixture ");
+    session.wait_for_pane_contains("task-001");
+    session.dump_state();
+    let fields = session.read_state_fields();
+    assert!(
+        fields[14]
+            .starts_with("zsuggestion-many-fixture task-140;zsuggestion-many-fixture task-001;"),
+        "the used subcommand is not listed first: {fields:?}"
+    );
 
     session.clear_line();
 }
