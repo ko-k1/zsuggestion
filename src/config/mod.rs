@@ -185,7 +185,8 @@ max_candidates = 8
 # through "ctrl-z" (excluding reserved menu controls).
 key = "ctrl-space"
 
-# Ctrl-Space accepts the whole suggestion; Tab always advances one segment.
+# How much of a history suggestion Tab and Ctrl-Space fill in: "full" for the
+# whole command, or "segment" for its next word or path segment.
 accept = "full"
 
 # Load the Zsh completion system (compinit) when .zshrc has not, so flags,

@@ -341,7 +341,9 @@ _zsuggestion_test_dump_state() {{
     "${{(j:;:)_ZSUGGESTION_MENU_SOURCES}}"
     "$_ZSUGGESTION_PREVIEW_PATH ${{(j:;:)_ZSUGGESTION_PREVIEW_LINES}}" "$_ZSUGGESTION_DUMP_SEQ"
   )
-  print -r -- "${{(j:|:)fields}}" > {state_dump}.new && command mv -f {state_dump}.new {state_dump}
+  # Zsh itself writes the file, in one go: a program such as mv would own the
+  # terminal, and swallow a Ctrl-C that a test sends as soon as the file is there.
+  print -r -- "${{(j:|:)fields}}" >| {state_dump}
 }}
 _zsuggestion_test_sync() {{
   : > {sync_file}
@@ -404,16 +406,12 @@ impl Pane {
         self.wait_for_zle();
     }
 
-    /// Cancels the edited line with a single Ctrl-C.
+    /// Cancels the edited line with a single Ctrl-C. If Zsh forgets the key, the
+    /// line goes a moment later, when the frontend notices.
     pub fn clear_line(&self) {
         self.send_keys("C-c");
         self.wait_for_zle();
-        let state = self.state();
-        assert!(
-            state.buffer.is_empty(),
-            "Ctrl-C kept the line: {state:?}\n{}",
-            self.capture()
-        );
+        self.wait_for_state("Ctrl-C kept the line", |state| state.buffer.is_empty());
     }
 
     /// Leaves search or closes the menu, like the Escape key but without the
@@ -424,24 +422,25 @@ impl Pane {
     }
 
     /// Waits until the line editor handles keys.
-    ///
-    /// Pauses between key presses: when the terminal does not report the cursor
-    /// position, the frontend handles no keys until none arrive for 0.2 s.
     pub fn wait_for_zle(&self) {
-        let _ = fs::remove_file(&self.sync_file);
-        let ready = poll(PATIENCE, Duration::ZERO, || {
-            self.send_keys("C-g");
-            poll(
-                Duration::from_millis(300),
-                Duration::from_millis(10),
-                || self.sync_file.exists().then_some(()),
-            )
-        });
         assert!(
-            ready.is_some(),
+            self.handles_keys_within(PATIENCE),
             "ZLE did not become ready:\n{}",
             self.capture()
         );
+    }
+
+    /// Whether the line editor handles a key within `limit` while one arrives
+    /// every 50 ms.
+    pub fn handles_keys_within(&self, limit: Duration) -> bool {
+        let _ = fs::remove_file(&self.sync_file);
+        poll(limit, Duration::ZERO, || {
+            self.send_keys("C-g");
+            poll(Duration::from_millis(50), Duration::from_millis(10), || {
+                self.sync_file.exists().then_some(())
+            })
+        })
+        .is_some()
     }
 
     /// The text on the screen.

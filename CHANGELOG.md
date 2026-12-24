@@ -93,8 +93,15 @@ headings that have no entries for a release.
   from an earlier query while new results are still loading; the key beeps
   instead.
 - `Ctrl-C` cancels the command line also when pressed while suggestions are
-  loading. Previously it was sometimes ignored until the next key, or the
-  cancelled text came back on the new line, most often over SSH.
+  loading. Previously it was sometimes ignored, for good or until the next key,
+  or the cancelled text came back on the new line, most often over SSH.
+- Keys are no longer held back at a new prompt until you pause typing when the
+  terminal does not report its cursor position.
+- The subcommands, flags, and values you used most recently lead a long list from
+  Zsh completion also when the daemon answers slowly. Previously they could be
+  missing on a busy machine.
+- Results of slow Zsh completion appear also while descriptions are still being
+  loaded. Previously they could be dropped until you typed another key.
 - History no longer stays hidden until slow Zsh completion finishes when the
   history lookup itself takes longer than about 300 ms.
 - Subcommands, flags, and values from Zsh completion (for example branches and

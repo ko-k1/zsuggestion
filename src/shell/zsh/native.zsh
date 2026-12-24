@@ -30,14 +30,19 @@ _zsuggestion_native_cancel() {
   _ZSUGGESTION_NATIVE_INFLIGHT_CURSOR=0
 }
 
+# Runs the completion widget $1 for a key that the user pressed. Ctrl-C then only
+# stops the completion, as in plain Zsh, so the ticker must not report it.
 _zsuggestion_call_native_completion() {
-  local widget="$1"
+  local widget="$1" ticking=$(( _ZSUGGESTION_MENU_TICK_FD >= 0 ))
+  _zsuggestion_menu_stop_ticker
   _ZSUGGESTION_IN_NATIVE_COMPLETION=1
   {
     zle "$widget"
   } always {
     _ZSUGGESTION_IN_NATIVE_COMPLETION=0
   }
+  (( ticking )) && _zsuggestion_menu_start_ticker
+  return 0
 }
 
 # Ctrl-C usually means "stop completing" to a completion widget, so ZLE
@@ -78,7 +83,10 @@ _zsuggestion_native_tick() {
   if (( ! _ZSUGGESTION_FUZZY_ACTIVE && ! _ZSUGGESTION_NATIVE_REQUESTED )) &&
      [[ -n "$_ZSUGGESTION_MENU_REQUEST_BUFFER" ]]; then
     (( _ZSUGGESTION_NATIVE_START_TICKS++ ))
-    if (( _ZSUGGESTION_NATIVE_START_TICKS >= 2 )) && (( $+functions[_main_complete] )); then
+    # Wait for the daemon first, but not for long: it names the words that were
+    # used before, which the capture keeps beyond the row limit.
+    if (( _ZSUGGESTION_NATIVE_START_TICKS >= (_ZSUGGESTION_MENU_REQUEST_FD >= 0 ? 10 : 2) &&
+          $+functions[_main_complete] )); then
       _ZSUGGESTION_NATIVE_REQUESTED=1
       _ZSUGGESTION_NATIVE_INFLIGHT_BUFFER="$_ZSUGGESTION_MENU_REQUEST_BUFFER"
       _ZSUGGESTION_NATIVE_INFLIGHT_CURSOR=$_ZSUGGESTION_MENU_REQUEST_CURSOR

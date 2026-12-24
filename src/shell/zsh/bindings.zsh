@@ -6,6 +6,8 @@ autoload -Uz add-zle-hook-widget
 # add-zle-hook-widget silently does nothing until zsh/zle is loaded, which
 # otherwise only happens if something earlier in .zshrc defined a widget.
 zmodload zsh/zle 2>/dev/null
+# For the time limit in _zsuggestion_measure_prompt.
+zmodload zsh/datetime 2>/dev/null
 zmodload zsh/zselect 2>/dev/null && _ZSUGGESTION_HAS_ZSELECT=1
 if (( $+functions[_zsh_autosuggest_bind_widgets] )); then
   typeset -g ZSH_AUTOSUGGEST_MANUAL_REBIND=1
@@ -164,6 +166,7 @@ zle -N zsuggestion-history-down-application _zsuggestion_history_down_applicatio
 zle -N zsuggestion-menu-ready _zsuggestion_menu_request_ready
 zle -N zsuggestion-menu-apply _zsuggestion_menu_apply_result
 zle -N zsuggestion-menu-tick _zsuggestion_menu_tick
+zle -N zsuggestion-menu-interrupted _zsuggestion_menu_interrupted
 zle -C zsuggestion-native-capture .complete-word _zsuggestion_native_capture_widget
 zle -N self-insert _zsuggestion_self_insert
 zle -N zsuggestion-space _zsuggestion_space

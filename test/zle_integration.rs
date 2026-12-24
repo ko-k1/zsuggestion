@@ -129,13 +129,12 @@ fn rows_have_no_left_bar_and_line_up_with_the_edited_word() {
         }))
     };
     let assert_rows = |rows: &[String]| {
-        let edited_column = session.cursor_x();
         for row in rows {
             assert!(!row.contains('▌'), "a row had a bar on its left: {row:?}");
             let icon_column = row.chars().position(|c| c == '▸').unwrap();
-            assert_eq!(
-                icon_column + 2,
-                edited_column,
+            // The cursor returns to the edited word after the rows are drawn.
+            assert!(
+                wait_until(|| session.cursor_x() == icon_column + 2),
                 "candidate text was not under the edited word: {row:?}"
             );
         }
@@ -358,6 +357,8 @@ fn used_subcommands_lead_native_rows() {
     let session = ZleSession::new();
     // Zsh lists this one far behind the rows that the menu takes from it.
     session.record_command("zsuggestion-many-fixture task-140");
+    // Also when the daemon, which knows what was used, needs a while to answer.
+    session.wrap_zsuggestion("[ \"$1\" = complete ] && sleep 0.12");
     session.send_keys_literal("zsuggestion-many-fixture ");
     session.wait_for_pane_contains("task-001");
     let state = session.state();
@@ -384,6 +385,19 @@ fn history_that_arrives_late_is_not_withheld() {
 
     session.send_keys_literal("zsuggestion-slow-fixture slow");
     session.wait_for_pane_contains("↺ slow-history");
+    session.wait_for_pane_contains("= slow-value");
+
+    session.clear_line();
+}
+
+#[test]
+fn slow_native_rows_survive_a_refresh() {
+    let session = ZleSession::new();
+    // The daemon still looks for descriptions, so the frontend keeps asking it
+    // during the 1.2 s that Zsh completion takes.
+    session.wrap_zsuggestion("[ \"$1\" = complete ] && { printf 'true\\0\\0'; exit; }");
+
+    session.send_keys_literal("zsuggestion-slow-fixture slow");
     session.wait_for_pane_contains("= slow-value");
 
     session.clear_line();
@@ -885,6 +899,100 @@ functions[$1]="_test_hold $1; ${{functions[$1]}}"
         assert_eq!(session.state().buffer, "x", "after {function}");
         session.clear_line();
     }
+}
+
+/// Types `zsu` and presses Ctrl-C at the end of `handler`, in an `always` block,
+/// where Zsh forgets the key. Returns the edited line after that.
+fn line_after_forgotten_ctrl_c(session: &ZleSession, handler: &str) -> String {
+    let held = session.path("held");
+    let hold = session.path("hold.zsh");
+    fs::write(
+        &hold,
+        format!(
+            r#"zmodload zsh/datetime
+_test_hold() {{
+  [[ "$_ZSUGGESTION_MENU_REQUEST_BUFFER" == zsu && ! -e {held} ]] || return 0
+  local -F end=$(( EPOCHREALTIME + 0.6 ))
+  : > {held}
+  while (( EPOCHREALTIME < end )); do :; done
+}}
+functions[{handler}]+='; {{ : }} always {{ _test_hold }}'
+"#,
+            held = shell_quote(&held),
+        ),
+    )
+    .unwrap();
+    session.run_line(&format!("source {}", shell_quote(&hold)));
+    session.send_keys_literal("zsu");
+    assert!(
+        wait_until(|| held.exists()),
+        "{handler} did not run:\n{}",
+        session.capture()
+    );
+    // Late enough for ticks to wait in front of the report.
+    thread::sleep(Duration::from_millis(200));
+    session.send_keys("C-c");
+    thread::sleep(Duration::from_millis(1200));
+    session.state().buffer
+}
+
+#[test]
+fn ctrl_c_clears_the_line_where_zsh_forgets_it() {
+    for handler in [
+        "_zsuggestion_native_capture",
+        // Nothing is pending after this one, so the ticker stops.
+        "_zsuggestion_native_request_ready",
+    ] {
+        let session = ZleSession::new();
+        let line = line_after_forgotten_ctrl_c(&session, handler);
+        assert_eq!(line, "", "after {handler}");
+    }
+}
+
+#[test]
+fn ctrl_c_leaves_the_line_to_a_trap() {
+    let session = ZleSession::new();
+    let trapped = session.path("trapped");
+    session.run_line(&format!(
+        "trap 'print -r -- trapped >> {}' INT",
+        shell_quote(&trapped)
+    ));
+    let line = line_after_forgotten_ctrl_c(&session, "_zsuggestion_native_capture");
+    assert_eq!(line, "zsu");
+    assert_eq!(fs::read_to_string(&trapped).unwrap(), "trapped\n");
+}
+
+#[test]
+fn ctrl_c_during_tab_completion_keeps_the_line() {
+    let session = ZleSession::new();
+    // Busy in the shell itself: a program would get the Ctrl-C to itself.
+    session.run_line(
+        "zmodload zsh/datetime; _busy() { local -F end=$(( EPOCHREALTIME + 1.2 )); while (( EPOCHREALTIME < end )); do :; done }; compdef _busy busy",
+    );
+    // Tab comes before any suggestion, so it starts Zsh's own completion.
+    session.send_keys_literal("busy x");
+    session.send_keys("Tab");
+    thread::sleep(Duration::from_millis(400));
+    session.send_keys("C-c");
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(session.state().buffer, "busy x");
+    session.clear_line();
+}
+
+#[test]
+fn keys_are_handled_when_the_terminal_does_not_answer() {
+    let session = ZleSession::new();
+    // The terminal answered before, so the frontend asks at every prompt. Leave
+    // the question out, as if the answer got lost.
+    session.run_line(
+        "functions[_zsuggestion_measure_prompt]=${functions[_zsuggestion_measure_prompt]/print -rn -- *tty/:}",
+    );
+    session.send_keys("Enter");
+    assert!(
+        session.handles_keys_within(Duration::from_secs(2)),
+        "steady typing held back all keys:\n{}",
+        session.capture()
+    );
 }
 
 #[test]
