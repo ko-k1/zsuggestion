@@ -1,9 +1,9 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -42,10 +42,12 @@ pub fn serve(paths: Paths, settings: Settings) -> Result<()> {
     let commands = Arc::new(CommandCatalog::discover(
         paths.command_description_cache.clone(),
     ));
-    let shutdown = Arc::new(AtomicBool::new(false));
+    // A worker writes to this pair to end the loop below.
+    let (stop_receiver, stop_sender) = UnixStream::pair()?;
+    let stop_sender = Arc::new(stop_sender);
     let mut workers = Vec::new();
 
-    while !shutdown.load(Ordering::Acquire) {
+    while !wait_for_connection(&listener, &stop_receiver)? {
         reap_finished_workers(&mut workers);
         match listener.accept() {
             Ok((mut stream, _)) if workers.len() >= MAX_CONNECTIONS => {
@@ -62,27 +64,30 @@ pub fn serve(paths: Paths, settings: Settings) -> Result<()> {
                 let write_lock = Arc::clone(&write_lock);
                 let settings = Arc::clone(&settings);
                 let commands = Arc::clone(&commands);
-                let shutdown = Arc::clone(&shutdown);
+                let stop = Arc::clone(&stop_sender);
                 let worker = thread::Builder::new()
                     .name("zsuggestion-client".to_owned())
                     .spawn(move || {
-                        if let Err(error) = handle_connection(
+                        let handled = handle_connection(
                             stream,
                             &store,
                             &database_file,
                             &write_lock,
                             &settings,
                             &commands,
-                            &shutdown,
-                        ) {
+                        )
+                        .unwrap_or_else(|error| {
                             eprintln!("zsuggestion: request failed: {error:#}");
+                            Handled::Failed
+                        });
+                        if handled == Handled::Shutdown {
+                            let _ = (&*stop).write_all(&[0]);
                         }
                     })?;
                 workers.push(worker);
             }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(5));
-            }
+            // The client gave up between the wait and the accept.
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(error) => {
                 eprintln!("zsuggestion: failed to accept connection: {error}");
                 thread::sleep(Duration::from_millis(50));
@@ -93,6 +98,36 @@ pub fn serve(paths: Paths, settings: Settings) -> Result<()> {
         let _ = worker.join();
     }
     Ok(())
+}
+
+/// Sleeps until a client connects, or until `stop` is written to. Returns
+/// whether the daemon should stop.
+fn wait_for_connection(listener: &UnixListener, stop: &UnixStream) -> Result<bool> {
+    let mut waits = [listener.as_raw_fd(), stop.as_raw_fd()].map(|fd| libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    });
+    loop {
+        // SAFETY: `waits` is a valid array of two entries, and both descriptors
+        // stay open while they are borrowed.
+        let ready = unsafe { libc::poll(waits.as_mut_ptr(), 2, -1) };
+        if ready >= 0 {
+            return Ok(waits[1].revents != 0);
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error).context("failed to wait for connections");
+        }
+    }
+}
+
+/// What a connection asked for, as far as it matters to the daemon itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Handled {
+    Request,
+    Shutdown,
+    Failed,
 }
 
 fn reap_finished_workers(workers: &mut Vec<thread::JoinHandle<()>>) {
@@ -149,8 +184,7 @@ fn handle_connection(
     write_lock: &Mutex<()>,
     settings: &Settings,
     commands: &CommandCatalog,
-    shutdown: &AtomicBool,
-) -> Result<()> {
+) -> Result<Handled> {
     // BSD and macOS hand accepted sockets the listener's O_NONBLOCK, which
     // would make the timed reads below fail immediately with WouldBlock.
     stream.set_nonblocking(false)?;
@@ -162,12 +196,13 @@ fn handle_connection(
         .take(MAX_REQUEST_BYTES + 1)
         .read_line(&mut payload)?;
     if payload.len() as u64 > MAX_REQUEST_BYTES {
-        return write_response(
+        write_response(
             &mut stream,
             &Response::Error {
                 message: "request exceeds 1 MiB".to_owned(),
             },
-        );
+        )?;
+        return Ok(Handled::Failed);
     }
 
     let response = match serde_json::from_str::<RequestEnvelope>(&payload) {
@@ -189,11 +224,16 @@ fn handle_connection(
             message: format!("invalid request: {error}"),
         },
     };
-    let should_shutdown = matches!(response, Response::ShuttingDown);
-    if should_shutdown {
-        shutdown.store(true, Ordering::Release);
+    let handled = match response {
+        Response::ShuttingDown => Handled::Shutdown,
+        Response::Error { .. } => Handled::Failed,
+        _ => Handled::Request,
+    };
+    // A client that is gone does not take back its request.
+    if let Err(error) = write_response(&mut stream, &response) {
+        eprintln!("zsuggestion: failed to respond: {error:#}");
     }
-    write_response(&mut stream, &response)
+    Ok(handled)
 }
 
 fn dispatch(
@@ -360,6 +400,19 @@ mod tests {
 
         assert!(prepare_socket(&path).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), "keep me");
+    }
+
+    #[test]
+    fn waiting_ends_for_a_client_or_a_stop() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("zsuggestion.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (receiver, mut sender) = UnixStream::pair().unwrap();
+
+        let _client = UnixStream::connect(&path).unwrap();
+        assert!(!wait_for_connection(&listener, &receiver).unwrap());
+        sender.write_all(&[0]).unwrap();
+        assert!(wait_for_connection(&listener, &receiver).unwrap());
     }
 
     #[test]

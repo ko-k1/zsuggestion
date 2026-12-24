@@ -25,6 +25,8 @@ Zsh / future PTY UI
    SQLite shared state
 ```
 
+The daemon sleeps until a client connects.
+
 ## Shared state
 
 The daemon owns one SQLite connection in WAL mode with a bounded busy timeout.

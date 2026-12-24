@@ -67,6 +67,8 @@ headings that have no entries for a release.
   still suggested after you type the dot, and so are their flags.
 - Programs you install or remove appear in or leave the menu within about a
   second. Previously this took a restart of the daemon.
+- The daemon sleeps until it is needed. Previously it woke about 200 times a
+  second, which used CPU and battery all the time.
 - Files offered by some Zsh completions no longer appear above flags,
   subcommands, and directories, and command names from Zsh completion are
   sorted instead of appearing in random order.
