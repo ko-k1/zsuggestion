@@ -45,13 +45,7 @@ pub fn write_file_preview(output: &mut impl Write, path: PathBuf, cwd: &Path) ->
     } else {
         "text file"
     };
-    for line in [
-        format!("Type: {kind}"),
-        format!("Size: {} bytes", metadata.len()),
-    ] {
-        output.write_all(line.as_bytes())?;
-        output.write_all(&[0])?;
-    }
+    write!(output, "{kind}, {} bytes\0", metadata.len())?;
     if kind == "text file" {
         let text = String::from_utf8_lossy(&bytes);
         for source in text.lines().take(8) {
@@ -394,7 +388,7 @@ mod tests {
         write_file_preview(&mut output, "notes.txt".into(), directory.path()).unwrap();
         assert_eq!(
             output,
-            b"Type: text file\0Size: 18 bytes\0first line\0second\0".to_vec()
+            b"text file, 18 bytes\0first line\0second\0".to_vec()
         );
     }
 

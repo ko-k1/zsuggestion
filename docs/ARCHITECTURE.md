@@ -113,7 +113,7 @@ Shell aliases are shell-local, so the frontend sends them with each request
 rather than registering them with the shared daemon. While the command word is
 being typed it sends at most 32 aliases whose names extend that word; once
 arguments begin it sends only the leading alias chain (up to eight links,
-stopping at cycles). The daemon offers matching aliases as `Cmd` rows ahead of
+stopping at cycles). The daemon offers matching aliases as command rows ahead of
 the executables they shadow, and expands the leading alias before resolving
 options, subcommands, and values. Global and suffix aliases are not expanded.
 
