@@ -25,6 +25,17 @@ headings that have no entries for a release.
 
 ### Changed
 
+- The completion menu is plainer. A row is an icon, the suggestion, and a dimmed
+  description; the kind labels, the key hints below the menu, and the line along
+  its right side are gone. A thin scrollbar appears only when rows are hidden.
+  Descriptions use the freed width, and placeholders such as "File" or "System
+  command" are no longer shown.
+- The preview on wide terminals has no heading, and one dimmed line gives the
+  type and size of a file. The description of a command appears there only when
+  its row cuts it off.
+- `ui.selected_source`, the description color of the selected row, now defaults
+  to `7`, because black was hard to read on the gray selection. Existing config
+  files keep the value they have.
 - The selected row no longer has a vertical bar on its left; its background
   color marks it. Rows are one column narrower.
 - Command history, which comes last in the completion menu, no longer flashes up

@@ -36,6 +36,7 @@ As you type, a menu appears and highlights the best suggestion:
 | Key | What it does |
 | :--- | :--- |
 | `Tab` | Fill the highlighted suggestion in full |
+| `Up` / `Down` | Move through the menu |
 | `Shift-Tab` | Move up through the menu |
 | `Ctrl-Space` | Accept the highlighted candidate |
 | `Right / End / Ctrl-F / Ctrl-E` | Take the ghost preview text |
@@ -43,6 +44,10 @@ As you type, a menu appears and highlights the best suggestion:
 | `Space Space` | On an empty line, enter fuzzy search over history and commands |
 | `Ctrl-R` | Search your history in the same menu; press again to move down |
 | `Enter` | Run your command as usual |
+
+Each row is an icon for its kind, the suggestion, and a dimmed description. The
+icons are `❯` command, `-` flag, `›` subcommand, `=` value, `▸` directory,
+`·` file, and `↺` history.
 
 All suggestions share one list. Commands come first, then flags, subcommands,
 and values, then directories and files, and your command history last. Commands,

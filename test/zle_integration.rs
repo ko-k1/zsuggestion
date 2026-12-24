@@ -194,13 +194,13 @@ impl ZleSession {
                 .output()
                 .unwrap();
             capture = String::from_utf8(output.stdout).unwrap();
-            if capture.contains("Cmd") {
+            if capture.contains('❯') {
                 break;
             }
             thread::sleep(Duration::from_millis(50));
         }
         assert!(
-            capture.contains("Cmd"),
+            capture.contains('❯'),
             "zsuggestion popup did not appear:\n{capture}"
         );
         assert!(
@@ -490,8 +490,8 @@ _zsuggestion_test_ssh() {{
 compdef _zsuggestion_test_ssh ssh
 _zsuggestion_test_long() {{
   compadd visible-first-option visible-second-option \
-    wide-option-name-that-does-not-fit-in-the-popup-first \
-    wide-option-name-that-does-not-fit-in-the-popup-second
+    wide-option-name-with-more-text-that-does-not-fit-in-the-popup-first \
+    wide-option-name-with-more-text-that-does-not-fit-in-the-popup-second
 }}
 compdef _zsuggestion_test_long zsuggestion-command-with-a-very-long-name
 alias ls=eza
@@ -696,7 +696,7 @@ fn popup_appears_and_accept_candidate() {
 
     // Accept the highlighted candidate with Ctrl-Space.
     session.send_keys_literal("zsu");
-    session.wait_for_pane_contains("Cmd");
+    session.wait_for_pane_contains("❯ zsuggestion");
     session.send_keys("C-Space");
 
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -912,7 +912,7 @@ fn history_shares_the_list_below_other_rows() {
         if capture.contains("native/third/file") {
             break capture;
         }
-        assert!(!capture.contains("Hist"), "history came first:\n{capture}");
+        assert!(!capture.contains('↺'), "history came first:\n{capture}");
         assert!(Instant::now() < deadline, "menu was absent:\n{capture}");
         thread::sleep(Duration::from_millis(10));
     };
@@ -961,6 +961,50 @@ fn history_shares_the_list_below_other_rows() {
 }
 
 #[test]
+fn menu_shows_only_rows() {
+    let session = ZleSession::new();
+    // The rows below the edited line, which is the last one with the prompt.
+    let rows = || -> Vec<String> {
+        let capture = session.capture_pane(false);
+        let lines: Vec<&str> = capture.trim_end().lines().collect();
+        let edited = lines
+            .iter()
+            .rposition(|line| line.starts_with("% ") || line.starts_with("# "))
+            .unwrap_or_else(|| panic!("the prompt was absent:\n{capture}"));
+        lines[edited + 1..]
+            .iter()
+            .map(|line| line.trim().to_owned())
+            .collect()
+    };
+
+    // The icon already tells the kind of a file or directory, and all rows fit,
+    // so neither a label, a scrollbar, nor key hints are drawn.
+    session.send_keys_literal(&format!(
+        "cd {}",
+        shell_quote(session.temporary.path().to_str().unwrap())
+    ));
+    session.send_keys("Enter");
+    session.wait_for_zle();
+    session.send_keys_literal("cat filesystem-");
+    session.wait_for_pane_contains("· filesystem-beta");
+    assert_eq!(rows(), ["· filesystem-alpha", "· filesystem-beta"]);
+    session.clear_line();
+
+    // More rows than fit get a scrollbar thumb.
+    session.send_keys_literal("zsuggestion-many-fixture ");
+    session.wait_for_pane_contains("task-001");
+    let listed = rows();
+    assert_eq!(listed.len(), 6, "{listed:?}");
+    assert!(
+        listed[0].starts_with("› task-001 ") && listed[0].ends_with(" ▐"),
+        "{listed:?}"
+    );
+    assert_eq!(listed[1..3], ["› task-002", "› task-003"]);
+
+    session.clear_line();
+}
+
+#[test]
 fn long_history_does_not_squeeze_other_rows() {
     let session = ZleSession::new();
     let fitting = "zsuggestion long-history-argument second";
@@ -968,16 +1012,19 @@ fn long_history_does_not_squeeze_other_rows() {
     for command in [fitting, &too_long] {
         session.record_command(command, session.temporary.path(), 0, "history-width-test");
     }
+    session.send_keys_literal("alias zsuggestion-alias='echo described'");
+    session.send_keys("Enter");
+    session.wait_for_zle();
     session.send_keys_literal("zsu");
-    session.wait_for_pane_contains("Hist");
+    session.wait_for_pane_contains("↺");
     let capture = session.capture_pane(false);
     // The menu of an earlier line stays on screen above the current one.
     let command = capture
         .lines()
-        .rfind(|line| line.contains("❯ zsuggestion "))
+        .rfind(|line| line.contains("❯ zsuggestion-alias "))
         .unwrap();
     assert!(
-        command.contains(" System command "),
+        command.contains("  alias for echo described"),
         "a long history row shortened a description:\n{capture}"
     );
     // This row is wider than its column, but its description leaves room.
@@ -1090,7 +1137,7 @@ fn long_command_rows_preserve_suffixes() {
             let capture = session.capture_pane(false);
             let rows: Vec<&str> = capture
                 .lines()
-                .filter(|line| line.contains(" Value "))
+                .filter(|line| line.contains(" = "))
                 .collect();
             // Rows of a cancelled line stay on screen above the current ones.
             let current = &rows[rows.len().saturating_sub(2)..];
@@ -1098,7 +1145,7 @@ fn long_command_rows_preserve_suffixes() {
                 && current
                     .iter()
                     .zip(expected)
-                    .all(|(row, text)| row.contains(text))
+                    .all(|(row, text)| row.trim_end().ends_with(text))
             {
                 return;
             }
@@ -1112,23 +1159,23 @@ fn long_command_rows_preserve_suffixes() {
 
     // A long command does not shorten its rows: they show the edited word.
     session.send_keys_literal(&format!("{command} v"));
-    wait_for_rows([" = visible-first-option ", " = visible-second-option "]);
+    wait_for_rows([" = visible-first-option", " = visible-second-option"]);
 
     session.clear_line();
 
     // A word wider than the popup keeps its end, which tells the rows apart.
     session.send_keys_literal(&format!("{command} w"));
     wait_for_rows([
-        "-does-not-fit-in-the-popup-first ",
-        "-does-not-fit-in-the-popup-second ",
+        "-does-not-fit-in-the-popup-first",
+        "-does-not-fit-in-the-popup-second",
     ]);
     assert_eq!(session.capture_pane(false).matches(" = …").count(), 2);
 
     // Once the typed part covers the difference, only the rest is shown.
-    session.send_keys_literal("ide-option-name-that-does-not");
+    session.send_keys_literal("ide-option-name-with-more-text-that-does-not");
     wait_for_rows([
-        " = … -fit-in-the-popup-first ",
-        " = … -fit-in-the-popup-second ",
+        " = … -fit-in-the-popup-first",
+        " = … -fit-in-the-popup-second",
     ]);
 
     session.clear_line();
@@ -1175,7 +1222,7 @@ fn native_completion_tab_fill_and_ssh_scp() {
     }
     assert!(
         native_capture.contains("zsuggestion-native-fixture native/path/file")
-            && native_capture.contains("Zsh completion"),
+            && native_capture.contains(" = native/path/file"),
         "debounced native Zsh candidate was absent:\n{native_capture}"
     );
 
@@ -1183,7 +1230,7 @@ fn native_completion_tab_fill_and_ssh_scp() {
     session.send_keys_literal("t");
     let retained_capture = session.capture_pane(false);
     assert!(
-        retained_capture.contains("Zsh completion")
+        retained_capture.contains(" = native/path/file")
             && retained_capture.contains("zsuggestion-native-fixture native/path/file"),
         "matching candidates flashed off while the next request was pending:\n{retained_capture}"
     );
@@ -1338,13 +1385,13 @@ fn filesystem_unique_candidate_and_exact_path() {
     let mut scp_capture = String::new();
     while Instant::now() < deadline {
         scp_capture = session.capture_pane(false);
-        if scp_capture.matches("File").count() >= 2 {
+        if scp_capture.matches(" · ").count() >= 2 {
             break;
         }
         thread::sleep(Duration::from_millis(50));
     }
     assert!(
-        scp_capture.matches("File").count() >= 2,
+        scp_capture.matches(" · ").count() >= 2,
         "generic filesystem candidates were absent for scp:\n{scp_capture}"
     );
     session.dump_state();
@@ -1455,13 +1502,13 @@ fn reload_zshrc_restarts_ticker() {
     let mut reloaded_capture = String::new();
     while Instant::now() < deadline {
         reloaded_capture = session.capture_pane(false);
-        if reloaded_capture.contains("Cmd") {
+        if reloaded_capture.contains("❯ zsuggestion") {
             break;
         }
         thread::sleep(Duration::from_millis(50));
     }
     assert!(
-        reloaded_capture.contains("Cmd"),
+        reloaded_capture.contains("❯ zsuggestion"),
         "zsuggestion did not restart its ticker after .zshrc was sourced:\n{reloaded_capture}"
     );
 
@@ -1649,11 +1696,7 @@ fn history_search_ctrl_r() {
     session.send_keys_literal("ctrl-r");
     session.send_keys("C-r");
     let capture = wait_for_capture("echo ctrl-r-beta");
-    assert!(
-        capture.contains("History"),
-        "history footer absent:\n{capture}"
-    );
-    assert!(capture.contains("echo ctrl-r-alpha"), "{capture}");
+    assert!(capture.contains("↺ echo ctrl-r-alpha"), "{capture}");
     session.dump_state();
     let fields = session.read_state_fields();
     assert_eq!(fields[3], "ctrl-r");
@@ -1977,7 +2020,11 @@ fn command_and_file_previews() {
     }
     assert!(history_capture.contains("echo fuzzy-history-target"));
     assert!(
-        !history_capture.contains("Preview:"),
+        history_capture
+            .trim_end()
+            .lines()
+            .last()
+            .is_some_and(|line| line.contains("↺ fuzzy-history-target")),
         "history-only suggestions opened an unnecessary preview:\n{history_capture}"
     );
 
@@ -1990,7 +2037,6 @@ fn command_and_file_previews() {
         if command_preview_capture.contains("eza-alias-preview")
             && command_preview_capture.contains("\u{1b}[31meza-alias-preview")
             && command_preview_capture.contains("preview-target.txt")
-            && command_preview_capture.contains("Preview:")
         {
             break;
         }
@@ -1999,8 +2045,7 @@ fn command_and_file_previews() {
     assert!(
         command_preview_capture.contains("eza-alias-preview")
             && command_preview_capture.contains("\u{1b}[31meza-alias-preview")
-            && command_preview_capture.contains("preview-target.txt")
-            && command_preview_capture.contains("Preview:"),
+            && command_preview_capture.contains("preview-target.txt"),
         "safe eza-backed ls command preview was absent:\n{command_preview_capture}"
     );
 
@@ -2022,7 +2067,7 @@ fn command_and_file_previews() {
     session.dump_state();
     let preview_state = session.read_state_fields().join("|");
     assert!(
-        preview_capture.contains("preview-first-line") && preview_capture.contains("Preview:"),
+        preview_capture.contains("preview-first-line") && preview_capture.contains("text file, "),
         "lazy wide-terminal file preview was absent; state was {preview_state}:\n{preview_capture}"
     );
 
@@ -2081,13 +2126,13 @@ fn ascii_non_utf8_fallback_menu() {
     let mut ascii_capture = String::new();
     while Instant::now() < deadline {
         ascii_capture = session.capture_pane_target("test:ascii.0", false);
-        if ascii_capture.contains("Cmd") && ascii_capture.contains("zsuggestion") {
+        if ascii_capture.contains(" $ zsuggestion") {
             break;
         }
         thread::sleep(Duration::from_millis(50));
     }
     assert!(
-        ascii_capture.contains("Cmd") && ascii_capture.contains(" $ zsuggestion"),
+        ascii_capture.contains(" $ zsuggestion"),
         "ASCII fallback menu was absent:\n{ascii_capture}"
     );
     assert!(

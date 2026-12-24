@@ -23,10 +23,6 @@ pub fn zsh_integration(settings: &Settings) -> Result<String> {
             "__ZSUGGESTION_COMPLETION_KEY__",
             completion_key_sequence(&completion.key)?,
         ),
-        (
-            "__ZSUGGESTION_COMPLETION_KEY_LABEL__",
-            completion_key_label(&completion.key),
-        ),
         ("__ZSUGGESTION_UI_MENU_WIDTH__", ui.menu_width.to_string()),
         ("__ZSUGGESTION_UI_MAX_VISIBLE__", ui.max_visible.to_string()),
         (
@@ -72,18 +68,6 @@ pub fn zsh_integration(settings: &Settings) -> Result<String> {
         script = script.replace(placeholder, &value);
     }
     Ok(script)
-}
-
-fn completion_key_label(key: &str) -> String {
-    match key {
-        "ctrl-space" => "Ctrl-Space".to_owned(),
-        "shift-tab" => "Shift-Tab".to_owned(),
-        "tab" => "Tab".to_owned(),
-        key => format!(
-            "Ctrl-{}",
-            key.trim_start_matches("ctrl-").to_ascii_uppercase()
-        ),
-    }
 }
 
 #[cfg(test)]
@@ -423,7 +407,6 @@ move 3 'a h1 h2' 'a b h1'
         let mut settings = Settings::default();
         let integration = zsh_integration(&settings).unwrap();
         assert!(integration.contains("bindkey '^@' zsuggestion-complete"));
-        assert!(integration.contains("Ctrl-Space full"));
         assert!(integration.contains("bindkey '^[[Z' zsuggestion-shift-tab"));
         assert!(integration.contains("--format zsh-v4"));
         assert!(integration.contains("_ZSUGGESTION_MENU_REFRESH_TICKS=5"));
@@ -489,11 +472,5 @@ move 3 'a h1 h2' 'a b h1'
             "zsh -n rejected the integration:\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
-    }
-
-    #[test]
-    fn labels_completion_keys() {
-        assert_eq!(completion_key_label("ctrl-space"), "Ctrl-Space");
-        assert_eq!(completion_key_label("ctrl-x"), "Ctrl-X");
     }
 }

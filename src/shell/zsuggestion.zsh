@@ -222,7 +222,8 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     else
       while IFS= read -r -u "$fd" -d '' line; do
         lines+=("$line")
-        styles+=("")
+        # The first line only describes the file.
+        (( ${#lines} == 1 )) && styles+=("0:${#line}:fg=__ZSUGGESTION_UI_MUTED__") || styles+=("")
         (( ${#lines} >= 8 )) && break
       done
     fi
@@ -434,13 +435,12 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   }
 
   _zsuggestion_menu_render() {
-    local index display description kind kind_label icon row fill ghost=""
-    local separator="·" ellipsis="…"
+    local index display description kind icon row line_start ghost=""
+    local ellipsis="…"
     local history_icon="↺" command_icon="❯" native_icon="⇥"
     local fuzzy_ghost_prefix="  → "
     local file_icon="·" directory_icon="▸" option_icon="-" subcommand_icon="›" value_icon="="
     if (( ! _ZSUGGESTION_UTF8_UI )); then
-      separator="|"
       ellipsis="~"
       history_icon="H"
       command_icon="$"
@@ -521,6 +521,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
           *) icon="." ;;
         esac
         row=" ${icon} ${compact_display}"
+        (( ${#row} < compact_width )) && row+=" "
         local compact_start=$(( ${#input} + ${#POSTDISPLAY} + 1 + compact_indent ))
         POSTDISPLAY+=$'\n'"${compact_padding}${row}"
         region_highlight+=("$compact_start $(( compact_start + ${#row} )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_SELECTED_TEXT__ memo=zsuggestion")
@@ -567,45 +568,50 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     _zsuggestion_anchor "$input" "$cursor_position"
     local anchor_column=$REPLY anchor_head="$_ZSUGGESTION_ANCHOR_HEAD"
     local anchor_word="${input[${#anchor_head}+1,$cursor_position]}"
+    # Leave out placeholders that only repeat what the icon of the row says.
+    local -a descriptions
+    descriptions=("${(@)_ZSUGGESTION_MENU_DESCRIPTIONS/#%(Directory|File|System command)/}")
     local shown max_title=0 max_history=0 max_description=0
     for (( index = 1; index <= total; index++ )); do
       shown="$_ZSUGGESTION_MENU_DISPLAYS[$index]"
       [[ -n "$anchor_head" && "$shown" == "$anchor_head"* ]] && shown="${shown[${#anchor_head}+1,-1]}"
+      description="$descriptions[$index]"
       if (( ! _ZSUGGESTION_FUZZY_ACTIVE )) && [[ "$_ZSUGGESTION_MENU_KINDS[$index]" == history ]]; then
-        shown+="$_ZSUGGESTION_MENU_DESCRIPTIONS[$index]"
+        shown+="$description"
         (( ${(m)#shown} > max_history )) && max_history=${(m)#shown}
       elif (( ${(m)#shown} > max_title )); then
         max_title=${(m)#shown}
       fi
-      shown="$_ZSUGGESTION_MENU_DESCRIPTIONS[$index]"
-      (( ${(m)#shown} > max_description )) && max_description=${(m)#shown}
+      (( ${(m)#description} > max_description )) && max_description=${(m)#description}
     done
-    local kind_width=6
-    local description_width=$max_description
-    (( description_width > 32 )) && description_width=32
-    (( description_width < 8 )) && description_width=8
-    local title_width=$max_title
-    (( title_width < 12 )) && title_width=12
-    if (( title_width + description_width + kind_width + 7 > box_width )); then
-      description_width=$(( box_width - title_width - kind_width - 7 ))
+    # A row is " icon title  description ", then the scrollbar when rows are
+    # hidden. Without descriptions, their column and the gap before it go.
+    local has_scrollbar=$(( total > window_size ))
+    local gap_width=$(( max_description > 0 ? 2 : 0 ))
+    local text_width=$(( box_width - 4 - gap_width - has_scrollbar ))
+    local title_width=$max_title description_width=$max_description
+    if (( title_width + description_width > text_width )); then
+      description_width=$(( text_width - title_width ))
       (( description_width < 12 )) && description_width=12
-      title_width=$(( box_width - description_width - kind_width - 7 ))
+      (( description_width > max_description )) && description_width=$max_description
+      title_width=$(( text_width - description_width ))
     fi
-    local spare_width=$(( box_width - title_width - description_width - kind_width - 7 ))
+    local spare_width=$(( text_width - title_width - description_width ))
     local history_missing=$(( max_history - title_width - description_width ))
     (( history_missing > spare_width )) && history_missing=$spare_width
     (( history_missing > 0 )) && (( title_width += history_missing ))
-    box_width=$(( title_width + description_width + kind_width + 7 ))
-    local thumb="█" track="│"
-    if (( ! _ZSUGGESTION_UTF8_UI )); then
-      thumb='#'
-      track='|'
-    fi
-    local thumb_size=0 thumb_pos=0 scrollbar_char="$track"
-    if (( total > window_size )); then
+    local min_text_width=$(( 16 - gap_width - has_scrollbar ))
+    (( title_width + description_width < min_text_width )) &&
+      title_width=$(( min_text_width - description_width ))
+    box_width=$(( title_width + description_width + 4 + gap_width + has_scrollbar ))
+    # Half a column wide, so it stays apart from the background of the selected
+    # row next to it.
+    local thumb="▐"
+    (( _ZSUGGESTION_UTF8_UI )) || thumb="|"
+    local thumb_size=0 thumb_pos=0
+    if (( has_scrollbar )); then
       thumb_size=$(( window_size * window_size / total ))
       (( thumb_size < 1 )) && thumb_size=1
-      (( thumb_size > window_size )) && thumb_size=$window_size
       thumb_pos=$(( (_ZSUGGESTION_MENU_START - 1) * (window_size - thumb_size) / (total - window_size) ))
     fi
 
@@ -627,7 +633,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         display="${display[${#anchor_head}+1,-1]}"
         typed_part="$anchor_word"
       fi
-      description="$_ZSUGGESTION_MENU_DESCRIPTIONS[$index]"
+      description="$descriptions[$index]"
       kind="$_ZSUGGESTION_MENU_KINDS[$index]"
       local row_title_width=$title_width row_description_width=$description_width
       # A long history row also uses the blank part of its description column.
@@ -664,133 +670,80 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         value) icon="$value_icon" ;;
         *) icon="." ;;
       esac
-      case "$kind" in
-        history) kind_label="Hist" ;;
-        command) kind_label="Cmd" ;;
-        native) kind_label="Native" ;;
-        file) kind_label="File" ;;
-        directory) kind_label="Dir" ;;
-        option) kind_label="Opt" ;;
-        subcommand) kind_label="Sub" ;;
-        value) kind_label="Value" ;;
-        *) kind_label="" ;;
-      esac
-      scrollbar_char="$track"
-      if (( thumb_size > 0 )); then
-        local row_offset=$(( index - _ZSUGGESTION_MENU_START ))
-        (( row_offset >= thumb_pos && row_offset < thumb_pos + thumb_size )) && scrollbar_char="$thumb"
-      fi
-      printf -v row ' %s %-*s %-*s %*s %s' \
-        "$icon" "$row_title_width" "$display" \
-        "$row_description_width" "$description" "$kind_width" "$kind_label" "$scrollbar_char"
+      printf -v row ' %s %-*s%*s%-*s ' \
+        "$icon" "$row_title_width" "$display" "$gap_width" "" \
+        "$row_description_width" "$description"
 
       line_start=$(( ${#input} + ${#POSTDISPLAY} + 1 + indent ))
       POSTDISPLAY+=$'\n'"${padding}${row}"
+      local row_end=$(( line_start + ${#row} )) title_start=$(( line_start + 3 ))
+      local match_style="fg=__ZSUGGESTION_UI_SELECTED_TEXT__,bold"
+      local description_style="fg=__ZSUGGESTION_UI_MUTED__"
       if (( index == _ZSUGGESTION_MENU_INDEX )); then
-        region_highlight+=("$(( line_start )) $(( line_start + ${#row} - 1 )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_SELECTED_TEXT__ memo=zsuggestion")
-        region_highlight+=("$(( line_start )) $(( line_start + 3 )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_ACCENT__ memo=zsuggestion")
+        match_style="bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,${match_style}"
+        description_style="bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_SELECTED_SOURCE__"
+        region_highlight+=("$line_start $row_end bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_SELECTED_TEXT__ memo=zsuggestion")
       else
-        region_highlight+=("$(( line_start )) $(( line_start + ${#row} - 1 )) fg=__ZSUGGESTION_UI_TEXT__ memo=zsuggestion")
-        region_highlight+=("$(( line_start )) $(( line_start + 3 )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
+        region_highlight+=("$line_start $title_start fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
+        region_highlight+=("$title_start $row_end fg=__ZSUGGESTION_UI_TEXT__ memo=zsuggestion")
       fi
-      local rail_attrs="fg=__ZSUGGESTION_UI_MUTED__"
-      [[ "$scrollbar_char" == "$thumb" ]] && rail_attrs="fg=__ZSUGGESTION_UI_SELECTED_TEXT__"
-      region_highlight+=("$(( line_start + ${#row} - 1 )) $(( line_start + ${#row} )) $rail_attrs memo=zsuggestion")
 
       local match_length=0
       (( ! _ZSUGGESTION_FUZZY_ACTIVE && ! display_truncated )) && match_length=${#typed_part}
       (( match_length > row_title_width )) && match_length=$row_title_width
-      if (( match_length > 0 )); then
-        if (( index == _ZSUGGESTION_MENU_INDEX )); then
-          region_highlight+=("$(( line_start + 3 )) $(( line_start + 3 + match_length )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_SELECTED_TEXT__,bold memo=zsuggestion")
-        else
-          region_highlight+=("$(( line_start + 3 )) $(( line_start + 3 + match_length )) fg=__ZSUGGESTION_UI_SELECTED_TEXT__,bold memo=zsuggestion")
+      (( match_length > 0 )) &&
+        region_highlight+=("$title_start $(( title_start + match_length )) $match_style memo=zsuggestion")
+      if [[ -n "$description" ]]; then
+        local description_start=$(( title_start + row_title_width + gap_width ))
+        region_highlight+=("$description_start $(( description_start + ${#description} )) $description_style memo=zsuggestion")
+      fi
+
+      if (( has_scrollbar )); then
+        local row_offset=$(( index - _ZSUGGESTION_MENU_START ))
+        if (( row_offset >= thumb_pos && row_offset < thumb_pos + thumb_size )); then
+          POSTDISPLAY+="$thumb"
+          region_highlight+=("$row_end $(( row_end + 1 )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
         fi
-      fi
-      local description_start=$(( line_start + 4 + row_title_width ))
-      if (( index == _ZSUGGESTION_MENU_INDEX )); then
-        region_highlight+=("$description_start $(( description_start + row_description_width )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_SELECTED_SOURCE__ memo=zsuggestion")
-      else
-        region_highlight+=("$description_start $(( description_start + row_description_width )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
-      fi
-      local kind_start=$(( description_start + row_description_width + 1 ))
-      if (( index == _ZSUGGESTION_MENU_INDEX )); then
-        region_highlight+=("$kind_start $(( kind_start + kind_width )) bg=__ZSUGGESTION_UI_SELECTED_BACKGROUND__,fg=__ZSUGGESTION_UI_ACCENT__,bold memo=zsuggestion")
-      else
-        region_highlight+=("$kind_start $(( kind_start + kind_width )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
       fi
     done
 
-    if (( _ZSUGGESTION_FUZZY_ACTIVE )) && [[ "$_ZSUGGESTION_FUZZY_SCOPE" == history ]]; then
-      local footer=" History ${separator} Esc exit ${separator} C-R down ${separator} C-K up ${separator} Tab edit ${separator} Enter run "
-      line_start=$(( ${#input} + ${#POSTDISPLAY} + 1 + indent ))
-      POSTDISPLAY+=$'\n'"${padding}${footer}"
-      region_highlight+=("$line_start $(( line_start + ${#footer} )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
-    elif (( _ZSUGGESTION_FUZZY_ACTIVE )); then
-      local footer=" Esc exit ${separator} C-K up ${separator} C-N down ${separator} Tab choose ${separator} Enter run "
-      line_start=$(( ${#input} + ${#POSTDISPLAY} + 1 + indent ))
-      POSTDISPLAY+=$'\n'"${padding}${footer}"
-      region_highlight+=("$line_start $(( line_start + ${#footer} )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
-    else
-      local footer=" Up/Down select ${separator} Tab fill ${separator} __ZSUGGESTION_COMPLETION_KEY_LABEL__ full "
-      line_start=$(( ${#input} + ${#POSTDISPLAY} + 1 + indent ))
-      POSTDISPLAY+=$'\n'"${padding}${footer}"
-      region_highlight+=("$line_start $(( line_start + ${#footer} )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
+    # Wide terminals show a preview below the rows: the start of a file, a
+    # directory listing, or a command description that its row cuts off.
+    local -a preview_lines
+    if (( ${#_ZSUGGESTION_PREVIEW_LINES} )); then
+      [[ "${_ZSUGGESTION_PREVIEW_LINES[1]}" == ("Preview unavailable"|"Preview timed out") ]] ||
+        preview_lines=("${_ZSUGGESTION_PREVIEW_LINES[@]}")
+    elif [[ "${_ZSUGGESTION_MENU_SOURCES[$_ZSUGGESTION_MENU_INDEX]}" == command ]]; then
+      description="$descriptions[$_ZSUGGESTION_MENU_INDEX]"
+      (( ${#description} > description_width )) && preview_lines=("$description")
     fi
-    local preview_source="${_ZSUGGESTION_MENU_SOURCES[$_ZSUGGESTION_MENU_INDEX]}"
-    local preview_description="${_ZSUGGESTION_MENU_DESCRIPTIONS[$_ZSUGGESTION_MENU_INDEX]}"
-    local show_preview=0
-    if [[ ${#_ZSUGGESTION_PREVIEW_LINES} -gt 0 &&
-          "${_ZSUGGESTION_PREVIEW_LINES[1]}" != "Preview unavailable" &&
-          "${_ZSUGGESTION_PREVIEW_LINES[1]}" != "Preview timed out" ]]; then
-      show_preview=1
-    elif [[ "$preview_source" == command && -n "$preview_description" &&
-          "$preview_description" != "System command" &&
-          "$preview_description" != "Executable installed by "* ]]; then
-      show_preview=1
-    fi
-    if (( ${COLUMNS:-80} >= 100 && show_preview )); then
-      local preview_width=$(( ${COLUMNS:-80} - indent - 1 ))
-      (( preview_width > 96 )) && preview_width=96
-      if (( preview_width >= 40 )); then
-        local preview_label="Preview: ${selected}"
-        local preview_style style_span style_start style_end style_value style_rest
-        local preview_content_width=$(( preview_width - 2 ))
-        local -a preview_lines
-        if (( ${#_ZSUGGESTION_PREVIEW_LINES} )); then
-          preview_lines=("${_ZSUGGESTION_PREVIEW_LINES[@]}")
-        else
-          preview_lines=("Source: ${_ZSUGGESTION_MENU_SOURCES[$_ZSUGGESTION_MENU_INDEX]} / ${_ZSUGGESTION_MENU_KINDS[$_ZSUGGESTION_MENU_INDEX]}")
-          preview_lines+=("$preview_description")
-        fi
-        (( ${#preview_label} > preview_width )) && \
-          preview_label="${preview_label[1,$(( preview_width - 1 ))]}${ellipsis}"
-        local line_start
-        line_start=$(( ${#input} + ${#POSTDISPLAY} + 1 + indent ))
-        POSTDISPLAY+=$'\n'"${padding}${preview_label}"
-        region_highlight+=("$line_start $(( line_start + ${#preview_label} )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
-        local preview_index
-        for (( preview_index = 1; preview_index <= ${#preview_lines} && preview_index <= 8; preview_index++ )); do
-          preview_line="${preview_lines[$preview_index]}"
-          (( ${#preview_line} > preview_content_width )) && \
-            preview_line="${preview_line[1,$(( preview_content_width - 1 ))]}${ellipsis}"
-          line_start=$(( ${#input} + ${#POSTDISPLAY} + 1 + indent ))
-          POSTDISPLAY+=$'\n'"${padding}${preview_line}"
-          region_highlight+=("$line_start $(( line_start + ${#preview_line} )) fg=__ZSUGGESTION_UI_TEXT__ memo=zsuggestion")
-          preview_style="${_ZSUGGESTION_PREVIEW_STYLES[$preview_index]}"
-          for style_span in ${(s:;:)preview_style}; do
-            style_start="${style_span%%:*}"
-            style_rest="${style_span#*:}"
-            style_end="${style_rest%%:*}"
-            style_value="${style_rest#*:}"
-            [[ "$style_start" == <-> && "$style_end" == <-> && -n "$style_value" ]] || continue
-            (( style_start >= ${#preview_line} )) && continue
-            (( style_end > ${#preview_line} )) && style_end=${#preview_line}
-            (( style_start < style_end )) && \
-              region_highlight+=("$(( line_start + style_start )) $(( line_start + style_end )) ${style_value} memo=zsuggestion")
-          done
+    # Line up with the candidate text, after the icons.
+    printf -v padding '%*s' "$(( indent + 3 ))" ""
+    local preview_width=$(( ${COLUMNS:-80} - indent - 4 ))
+    (( preview_width > 96 )) && preview_width=96
+    if (( ${COLUMNS:-80} >= 100 && preview_width >= 40 && ${#preview_lines} )); then
+      local preview_line preview_style style_span style_start style_end style_value style_rest
+      POSTDISPLAY+=$'\n'
+      for (( index = 1; index <= ${#preview_lines} && index <= 8; index++ )); do
+        preview_line="${preview_lines[$index]}"
+        (( ${#preview_line} > preview_width )) && \
+          preview_line="${preview_line[1,$(( preview_width - 1 ))]}${ellipsis}"
+        line_start=$(( ${#input} + ${#POSTDISPLAY} + 1 + indent + 3 ))
+        POSTDISPLAY+=$'\n'"${padding}${preview_line}"
+        region_highlight+=("$line_start $(( line_start + ${#preview_line} )) fg=__ZSUGGESTION_UI_TEXT__ memo=zsuggestion")
+        preview_style="${_ZSUGGESTION_PREVIEW_STYLES[$index]}"
+        for style_span in ${(s:;:)preview_style}; do
+          style_start="${style_span%%:*}"
+          style_rest="${style_span#*:}"
+          style_end="${style_rest%%:*}"
+          style_value="${style_rest#*:}"
+          [[ "$style_start" == <-> && "$style_end" == <-> && -n "$style_value" ]] || continue
+          (( style_start >= ${#preview_line} )) && continue
+          (( style_end > ${#preview_line} )) && style_end=${#preview_line}
+          (( style_start < style_end )) && \
+            region_highlight+=("$(( line_start + style_start )) $(( line_start + style_end )) ${style_value} memo=zsuggestion")
         done
-      fi
+      done
     fi
     _ZSUGGESTION_MENU_OWNS_DISPLAY=1
   }
@@ -1504,9 +1457,17 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
               [[ "$__zsuggestion_kind" == value ]] && (( __zsuggestion_file_flag )) && __zsuggestion_kind=file
               [[ "$__zsuggestion_kind" == value && "$__zsuggestion_match" == -* ]] && __zsuggestion_kind=option
               [[ ( "$__zsuggestion_kind" == file || "$__zsuggestion_kind" == command ) && "$__zsuggestion_full" == */ ]] && __zsuggestion_kind=directory
+              # Without a description, name the group, such as "heads local",
+              # unless the icon already says as much.
               if [[ -z "$__zsuggestion_description" ]]; then
-                __zsuggestion_description="${__zsuggestion_tag//-/ }"
-                [[ -n "$__zsuggestion_description" ]] || __zsuggestion_description="Zsh completion"
+                case "$__zsuggestion_tag" in
+                  options|*-options|option-*|flags|switches) ;;
+                  directories|*-directories|directory-stack) ;;
+                  files|*-files|paths) ;;
+                  commands|*-commands|commands-*|subcommands|*-subcommands) ;;
+                  values|argument-*) ;;
+                  *) __zsuggestion_description="${__zsuggestion_tag//-/ }" ;;
+                esac
               fi
               __zsuggestion_accepts+=("$__zsuggestion_accept")
               __zsuggestion_displays+=("$__zsuggestion_full")

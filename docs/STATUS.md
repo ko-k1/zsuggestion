@@ -26,8 +26,9 @@ The current slice includes:
   subcommands, paths, aliases, and other completion sources, falling back to
   native Zsh completion when zsuggestion has no high-confidence result.
 - Prefix-only completion; Tab fills the highlighted candidate exactly.
-- Cursor-anchored, scrolling ZLE popup with ghost text, descriptions, kind
-  badges, highlighted matches, a position scrollbar, and configurable colors.
+- Cursor-anchored, scrolling ZLE popup with ghost text, kind icons,
+  descriptions, highlighted matches, a scrollbar while rows are hidden, and
+  configurable colors.
 - `Ctrl-R` history search in the completion menu, ranked by `fzf` when
   installed, with a built-in word matcher otherwise.
 - Conservative segment acceptance, explicit fuzzy mode, previews, and
@@ -36,7 +37,7 @@ The current slice includes:
 ## Verified
 
 - `cargo fmt --all -- --check`, `cargo clippy`, and `cargo test` pass
-  (128 library tests and 23 ZLE integration tests; the integration binary exits
+  (127 library tests and 26 ZLE integration tests; the integration binary exits
   early when tmux or zsh is unavailable).
 - `zsh -n` passes on the shell integration.
 - `cargo package` passes and includes the documentation set.
@@ -59,7 +60,6 @@ The current slice includes:
 - Behavior across terminal emulators and non-UTF-8 locales (an ASCII fallback
   exists but was not exercised here).
 - Performance with very large history databases or many concurrent shells.
-- The ZLE integration test (skipped here because tmux is unavailable).
 
 This file describes present reality, not planned work. Keep plans in
 [ROADMAP.md](ROADMAP.md), and avoid treating a passing test as evidence for

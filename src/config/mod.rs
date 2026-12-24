@@ -85,7 +85,7 @@ impl Default for UiSettings {
             ghost: "8".to_owned(),
             selected_background: "8".to_owned(),
             selected_text: "15".to_owned(),
-            selected_source: "0".to_owned(),
+            selected_source: "7".to_owned(),
         }
     }
 }
@@ -216,7 +216,7 @@ muted = "8"
 ghost = "8"
 selected_background = "8"
 selected_text = "15"
-selected_source = "0"
+selected_source = "7"
 "#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
