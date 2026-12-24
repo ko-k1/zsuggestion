@@ -69,6 +69,8 @@ headings that have no entries for a release.
   second. Previously this took a restart of the daemon.
 - The daemon sleeps until it is needed. Previously it woke about 200 times a
   second, which used CPU and battery all the time.
+- After an upgrade the new version takes over by itself. Previously the old
+  daemon kept answering until you ran `zsuggestion stop`.
 - Files offered by some Zsh completions no longer appear above flags,
   subcommands, and directories, and command names from Zsh completion are
   sorted instead of appearing in random order.

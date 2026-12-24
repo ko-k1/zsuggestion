@@ -25,7 +25,13 @@ Zsh / future PTY UI
    SQLite shared state
 ```
 
-The daemon sleeps until a client connects.
+The daemon sleeps until a client connects. Clients start it when none answers,
+and wait for a stopping one to release its lock first. After answering a request
+the daemon checks whether its program file was replaced, for example by an
+upgrade; if so it stops, and the next request starts the new version. A ping
+does not end it, because clients ping before a request that must not be sent
+twice. A protocol version it does not support has the same effect: the client
+stops the old daemon and starts its own.
 
 ## Shared state
 

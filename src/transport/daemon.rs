@@ -42,6 +42,7 @@ pub fn serve(paths: Paths, settings: Settings) -> Result<()> {
     let commands = Arc::new(CommandCatalog::discover(
         paths.command_description_cache.clone(),
     ));
+    let executable = Executable::current();
     // A worker writes to this pair to end the loop below.
     let (stop_receiver, stop_sender) = UnixStream::pair()?;
     let stop_sender = Arc::new(stop_sender);
@@ -64,6 +65,7 @@ pub fn serve(paths: Paths, settings: Settings) -> Result<()> {
                 let write_lock = Arc::clone(&write_lock);
                 let settings = Arc::clone(&settings);
                 let commands = Arc::clone(&commands);
+                let executable = executable.clone();
                 let stop = Arc::clone(&stop_sender);
                 let worker = thread::Builder::new()
                     .name("zsuggestion-client".to_owned())
@@ -80,7 +82,12 @@ pub fn serve(paths: Paths, settings: Settings) -> Result<()> {
                             eprintln!("zsuggestion: request failed: {error:#}");
                             Handled::Failed
                         });
-                        if handled == Handled::Shutdown {
+                        // After an upgrade the next request starts the new
+                        // version. A client pings before it sends a request it
+                        // cannot repeat, so a ping never ends the daemon.
+                        let replaced = handled == Handled::Request
+                            && executable.is_some_and(|executable| executable.was_replaced());
+                        if handled == Handled::Shutdown || replaced {
                             let _ = (&*stop).write_all(&[0]);
                         }
                     })?;
@@ -122,9 +129,41 @@ fn wait_for_connection(listener: &UnixListener, stop: &UnixStream) -> Result<boo
     }
 }
 
+/// The program file this process was started from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Executable {
+    path: PathBuf,
+    identity: (u64, u64, u64, i64, i64),
+}
+
+impl Executable {
+    fn current() -> Option<Self> {
+        Self::read(std::env::current_exe().ok()?)
+    }
+
+    fn read(path: PathBuf) -> Option<Self> {
+        let metadata = fs::metadata(&path).ok()?;
+        let identity = (
+            metadata.dev(),
+            metadata.ino(),
+            metadata.size(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+        );
+        Some(Self { path, identity })
+    }
+
+    /// Returns whether another version was installed. A missing file is not a
+    /// replacement: nothing could take over.
+    fn was_replaced(&self) -> bool {
+        Self::read(self.path.clone()).is_some_and(|installed| installed != *self)
+    }
+}
+
 /// What a connection asked for, as far as it matters to the daemon itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Handled {
+    Ping,
     Request,
     Shutdown,
     Failed,
@@ -226,6 +265,7 @@ fn handle_connection(
     };
     let handled = match response {
         Response::ShuttingDown => Handled::Shutdown,
+        Response::Pong { .. } => Handled::Ping,
         Response::Error { .. } => Handled::Failed,
         _ => Handled::Request,
     };
@@ -400,6 +440,20 @@ mod tests {
 
         assert!(prepare_socket(&path).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), "keep me");
+    }
+
+    #[test]
+    fn notices_a_replaced_executable() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("zsuggestion");
+        fs::write(&path, "old").unwrap();
+        let executable = Executable::read(path.clone()).unwrap();
+        assert!(!executable.was_replaced());
+
+        fs::remove_file(&path).unwrap();
+        assert!(!executable.was_replaced());
+        fs::write(&path, "a newer version").unwrap();
+        assert!(executable.was_replaced());
     }
 
     #[test]

@@ -12,6 +12,8 @@ use crate::config::Paths;
 use crate::transport::protocol::{PROTOCOL_VERSION, Request, RequestEnvelope, Response};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Time a previous daemon may take to finish its requests and exit.
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(10);
 const IO_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
 
@@ -21,10 +23,7 @@ pub fn request(paths: &Paths, request: Request) -> Result<Response> {
         Ok(Response::Error { message }) if message.contains("unsupported protocol version") => {
             replace_previous_daemon(paths)?;
         }
-        _ => {
-            start_daemon(paths)?;
-            wait_for_daemon(paths)?;
-        }
+        _ => ensure_daemon(paths)?,
     }
     request_once(paths, request)
 }
@@ -37,10 +36,7 @@ pub fn request_idempotent(paths: &Paths, request: Request) -> Result<Response> {
         }
         Ok(response) => Ok(response),
         Err(_) => {
-            if request_once(paths, Request::Ping).is_err() {
-                start_daemon(paths)?;
-                wait_for_daemon(paths)?;
-            }
+            ensure_daemon(paths)?;
             request_once(paths, request)
         }
     }
@@ -83,10 +79,19 @@ fn replace_previous_daemon(paths: &Paths) -> Result<()> {
             break;
         }
     }
-    let deadline = Instant::now() + Duration::from_secs(10);
+    ensure_daemon(paths)
+}
+
+/// Returns once a daemon answers. Starts one unless another daemon holds the
+/// lock: that one is either starting, or stopping and about to release it.
+fn ensure_daemon(paths: &Paths) -> Result<()> {
+    paths.ensure_directories()?;
+    let deadline = Instant::now() + RELEASE_TIMEOUT;
     while Instant::now() < deadline {
-        let socket_closed = UnixStream::connect(&paths.socket_file).is_err();
-        if socket_closed && daemon_lock_is_available(paths) {
+        if let Ok(Response::Pong { .. }) = request_once(paths, Request::Ping) {
+            return Ok(());
+        }
+        if daemon_lock_is_available(paths) {
             start_daemon(paths)?;
             return wait_for_daemon(paths);
         }
@@ -113,7 +118,6 @@ fn daemon_lock_is_available(paths: &Paths) -> bool {
 }
 
 fn start_daemon(paths: &Paths) -> Result<()> {
-    paths.ensure_directories()?;
     let executable = std::env::current_exe().context("failed to locate zsuggestion executable")?;
     let log = OpenOptions::new()
         .create(true)
