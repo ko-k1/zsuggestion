@@ -196,10 +196,14 @@ fn history_shares_the_list_below_other_rows() {
     let deadline = Instant::now() + PATIENCE;
     let capture = loop {
         let capture = session.capture();
-        if capture.contains("native/third/file") {
+        assert!(
+            capture.contains("= native/") || !capture.contains('↺'),
+            "history came first:\n{capture}"
+        );
+        // Rows are drawn from top to bottom, so this one completes the list.
+        if capture.contains("↺ native/x -v") {
             break capture;
         }
-        assert!(!capture.contains('↺'), "history came first:\n{capture}");
         assert!(Instant::now() < deadline, "menu was absent:\n{capture}");
         thread::sleep(Duration::from_millis(10));
     };
@@ -272,9 +276,9 @@ fn menu_shows_only_rows() {
 
     // More rows than fit get a scrollbar thumb.
     session.send_keys_literal("zsuggestion-many-fixture ");
-    session.wait_for_pane_contains("task-001");
+    session.wait_for_pane_contains("› task-003");
+    assert!(wait_until(|| rows().len() == 6), "{:?}", rows());
     let listed = rows();
-    assert_eq!(listed.len(), 6, "{listed:?}");
     assert!(
         listed[0].starts_with("› task-001 ") && listed[0].ends_with(" ▐"),
         "{listed:?}"
@@ -294,7 +298,9 @@ fn long_history_does_not_squeeze_other_rows() {
     }
     session.run_line("alias zsuggestion-alias='echo described'");
     session.send_keys_literal("zsu");
-    let capture = session.wait_for_pane_contains("↺");
+    let capture = session.wait_for_capture("both history rows", |capture| {
+        capture.matches('↺').count() == 2
+    });
     // The menu of an earlier line stays on screen above the current one.
     let command = capture
         .lines()
@@ -457,11 +463,9 @@ fn native_completion_tab_fill_and_ssh_scp() {
         !session.capture().contains("native/path/file"),
         "native completion ran synchronously instead of waiting for the debounce"
     );
-    let capture = session.wait_for_pane_contains(first_row);
-    assert!(
-        capture.contains(" = native/path/file"),
-        "debounced native Zsh candidate was absent:\n{capture}"
-    );
+    session.wait_for_capture("the first row and its ghost text", |capture| {
+        capture.contains(" = native/path/file") && capture.contains(first_row)
+    });
 
     // Candidates are retained while typing the next character.
     session.send_keys_literal("t");
@@ -771,8 +775,8 @@ fn history_search_ctrl_r() {
     session.clear_line();
     session.send_keys_literal("ctrl-r");
     session.send_keys("C-r");
-    let capture = session.wait_for_pane_contains("echo ctrl-r-beta");
-    assert!(capture.contains("↺ echo ctrl-r-alpha"), "{capture}");
+    session.wait_for_pane_contains("↺ echo ctrl-r-beta");
+    session.wait_for_pane_contains("↺ echo ctrl-r-alpha");
     let state = session.state();
     assert_eq!(state.buffer, "ctrl-r");
     assert!(state.searching, "Ctrl-R did not enter search: {state:?}");
@@ -1013,7 +1017,7 @@ fn command_and_file_previews() {
     session.resize(140, 40);
     thread::sleep(Duration::from_millis(50));
     session.send_keys_literal("echo fuzzy");
-    let capture = session.wait_for_pane_contains("echo fuzzy-history-target");
+    let capture = session.wait_for_pane_contains("↺ fuzzy-history-target");
     assert!(
         capture
             .trim_end()
