@@ -1,19 +1,46 @@
 //! Shell integration scripts emitted by `zsuggestion init`.
 //!
-//! The Zsh frontend lives in `shell/zsuggestion.zsh` as a plain script so it
-//! can be edited, highlighted, and syntax-checked (`zsh -n`) on its own. It
-//! contains `__ZSUGGESTION_*__` placeholders that are substituted with values
-//! from the validated [`Settings`] when the integration is rendered.
+//! The Zsh frontend lives in `shell/zsh/` as plain scripts, one per concern, so
+//! they can be edited, highlighted, and syntax-checked (`zsh -n`) on their own.
+//! They contain `__ZSUGGESTION_*__` placeholders that are substituted with
+//! values from the validated [`Settings`] when the integration is rendered.
 
 use anyhow::Result;
 
 use crate::config::{Settings, completion_key_sequence};
 
-/// The unrendered Zsh integration template.
-pub const ZSH_TEMPLATE: &str = include_str!("zsuggestion.zsh");
+/// Loads the frontend only where it can work. The shell evaluates the output of
+/// `zsuggestion init zsh` in `.zshrc`, so it cannot simply return early.
+const GUARD: &str = "if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then";
 
-/// Renders the Zsh integration with every placeholder substituted.
+/// The parts of the frontend. `state` comes first and `bindings`, which puts
+/// everything to use, last; the others only define functions.
+const PARTS: [&str; 13] = [
+    include_str!("zsh/state.zsh"),
+    include_str!("zsh/record.zsh"),
+    include_str!("zsh/prompt.zsh"),
+    include_str!("zsh/rows.zsh"),
+    include_str!("zsh/request.zsh"),
+    include_str!("zsh/native.zsh"),
+    include_str!("zsh/preview.zsh"),
+    include_str!("zsh/search.zsh"),
+    include_str!("zsh/render.zsh"),
+    include_str!("zsh/menu.zsh"),
+    include_str!("zsh/ticker.zsh"),
+    include_str!("zsh/widgets.zsh"),
+    include_str!("zsh/bindings.zsh"),
+];
+
+/// Returns the whole Zsh integration for `settings`.
 pub fn zsh_integration(settings: &Settings) -> Result<String> {
+    let script = render(&PARTS.join("\n"), settings)?;
+    Ok(format!(
+        "# zsuggestion shell integration\n{GUARD}\n{script}fi\n"
+    ))
+}
+
+/// Substitutes every placeholder in `template`.
+fn render(template: &str, settings: &Settings) -> Result<String> {
     let completion = &settings.completion;
     let ui = &settings.ui;
     let flag = |enabled: bool| if enabled { "1" } else { "0" }.to_owned();
@@ -63,7 +90,7 @@ pub fn zsh_integration(settings: &Settings) -> Result<String> {
         ),
     ];
 
-    let mut script = ZSH_TEMPLATE.to_owned();
+    let mut script = template.to_owned();
     for (placeholder, value) in substitutions {
         script = script.replace(placeholder, &value);
     }
@@ -74,22 +101,38 @@ pub fn zsh_integration(settings: &Settings) -> Result<String> {
 mod tests {
     use super::*;
 
+    const ROWS: &str = include_str!("zsh/rows.zsh");
+    const MENU: &str = include_str!("zsh/menu.zsh");
+
+    /// Runs `script` after loading `parts` of the frontend, outside the line
+    /// editor. Returns its output, or nothing where Zsh is not installed.
+    fn run_zsh(parts: &[&str], script: &str) -> Option<String> {
+        let parts = render(&parts.concat(), &Settings::default()).unwrap();
+        let output = match std::process::Command::new("zsh")
+            .args(["-f", "-c", &format!("{parts}\n{script}")])
+            .output()
+        {
+            Ok(output) => output,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("skipping: zsh is unavailable");
+                return None;
+            }
+            Err(error) => panic!("failed to run zsh: {error}"),
+        };
+        assert!(output.status.success(), "{output:?}");
+        Some(String::from_utf8(output.stdout).unwrap())
+    }
+
     #[test]
     fn menu_dedup_helpers_match_daemon_rules() {
-        let Ok(zsh) = which_zsh() else { return };
-        let integration = zsh_integration(&Settings::default()).unwrap();
-        let start = integration
-            .find("  _zsuggestion_has_unquoted_syntax() {")
-            .unwrap();
-        let end = integration.find("  _zsuggestion_menu_publish() {").unwrap();
-        let script = format!(
-            r#"{helpers}
-alias g=git c=cd l='ls --color | less' ll='l -a'
-check() {{
+        let Some(output) = run_zsh(
+            &[ROWS],
+            r#"alias g=git c=cd l='ls --color | less' ll='l -a'
+check() {
   _zsuggestion_menu_path_operands "$1"; local -i d=$(( ! $? ))
   _zsuggestion_menu_dedup_key "$2" $d
   print -r -- "$d|$REPLY"
-}}
+}
 check 'cd s' 'cd src/ '
 check 'c s' 'c src/'
 check 'pushd s' 'pushd src//'
@@ -103,15 +146,11 @@ check 'python t.py b' 'python t.py build/'
 check 'l s' 'l src/'
 check 'll s' 'll src/'
 "#,
-            helpers = &integration[start..end]
-        );
-        let output = std::process::Command::new(zsh)
-            .args(["-f", "-c", &script])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        ) else {
+            return;
+        };
         assert_eq!(
-            String::from_utf8(output.stdout).unwrap(),
+            output,
             "1|cd src\n1|c src\n1|pushd src\n0|git checkout src/\n0|g src/\n0|ls; cd src/\n\
              1|cd 'a;b' src\n1|ls src\n0|. src/\n0|python t.py build/\n0|l src/\n0|ll src/\n"
         );
@@ -119,15 +158,9 @@ check 'll s' 'll src/'
 
     #[test]
     fn native_rows_replace_duplicate_history_rows_even_when_full() {
-        let Ok(zsh) = which_zsh() else { return };
-        let integration = zsh_integration(&Settings::default()).unwrap();
-        let start = integration
-            .find("  _zsuggestion_has_unquoted_syntax() {")
-            .unwrap();
-        let end = integration.find("  _zsuggestion_menu_publish() {").unwrap();
-        let script = format!(
-            r#"{helpers}
-merge() {{
+        let Some(output) = run_zsh(
+            &[ROWS],
+            r#"merge() {
   _ZSUGGESTION_MENU_REQUEST_BUFFER="$1"
   _ZSUGGESTION_MENU_ACCEPTS=(a b); _ZSUGGESTION_MENU_DESCRIPTIONS=('' '')
   _ZSUGGESTION_MENU_DISPLAYS=("$2" "$3"); _ZSUGGESTION_MENU_KINDS=(directory history)
@@ -135,10 +168,10 @@ merge() {{
   _ZSUGGESTION_NATIVE_ACCEPTS=(n m); _ZSUGGESTION_NATIVE_DESCRIPTIONS=(Dir Dir)
   _ZSUGGESTION_NATIVE_DISPLAYS=("$4" "$5"); _ZSUGGESTION_NATIVE_KINDS=(directory directory)
   _zsuggestion_menu_merge_native $6
-  local i; for (( i = 1; i <= ${{#_ZSUGGESTION_MENU_DISPLAYS}}; i++ )); do
-    print -rn -- "${{_ZSUGGESTION_MENU_DISPLAYS[$i]}}=${{_ZSUGGESTION_MENU_SOURCES[$i]}},"
+  local i; for (( i = 1; i <= ${#_ZSUGGESTION_MENU_DISPLAYS}; i++ )); do
+    print -rn -- "${_ZSUGGESTION_MENU_DISPLAYS[$i]}=${_ZSUGGESTION_MENU_SOURCES[$i]},"
   done; print
-}}
+}
 merge 'cd ' 'cd a/' 'cd src' 'cd src/' 'cd b/' 2
 merge 'cd ' 'cd a/' 'cd src' 'cd src/' 'cd b/' 9
 merge 'git checkout ' 'git checkout a/' 'git checkout src' 'git checkout src/' 'git checkout a/' 9
@@ -146,15 +179,11 @@ merge 'ls ' 'ls a/' 'ls src' 'ls src/' 'ls b' 9
 merge 'git c' 'git clone' 'git commit ' 'git commit' 'git config' 9
 merge 'git commit --a' 'git commit --all' 'git commit --amend' 'git commit --amend ' 'git commit --author' 9
 "#,
-            helpers = &integration[start..end]
-        );
-        let output = std::process::Command::new(zsh)
-            .args(["-f", "-c", &script])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        ) else {
+            return;
+        };
         assert_eq!(
-            String::from_utf8(output.stdout).unwrap(),
+            output,
             "cd a/=filesystem,cd src/=native,\n\
              cd a/=filesystem,cd src/=native,cd b/=native,\n\
              git checkout a/=filesystem,git checkout src=history,git checkout src/=native,\n\
@@ -166,63 +195,42 @@ merge 'git commit --a' 'git commit --all' 'git commit --amend' 'git commit --ame
 
     #[test]
     fn native_structured_rows_rank_above_filesystem_rows() {
-        let Ok(zsh) = which_zsh() else { return };
-        let integration = zsh_integration(&Settings::default()).unwrap();
-        let start = integration
-            .find("  _zsuggestion_candidate_rank() {")
-            .unwrap();
-        let end = integration
-            .find("  # Appends native candidates to the menu rows")
-            .unwrap();
         // `git switch ` gets files and directories from the daemon and
         // flags, branches, and subcommands only from native completion.
-        let script = format!(
-            r#"{helpers}
-_ZSUGGESTION_MENU_DISPLAYS=(src/ notes.md main.rs old --create main --track cmd ghost)
+        let Some(output) = run_zsh(
+            &[ROWS],
+            r#"_ZSUGGESTION_MENU_DISPLAYS=(src/ notes.md main.rs old --create main --track cmd ghost)
 _ZSUGGESTION_MENU_KINDS=(directory file file history option value option subcommand native)
 _ZSUGGESTION_MENU_SOURCES=(filesystem filesystem filesystem history native native native native native)
-_ZSUGGESTION_MENU_ACCEPTS=("${{_ZSUGGESTION_MENU_DISPLAYS[@]}}")
-_ZSUGGESTION_MENU_DESCRIPTIONS=("${{_ZSUGGESTION_MENU_DISPLAYS[@]}}")
+_ZSUGGESTION_MENU_ACCEPTS=("${_ZSUGGESTION_MENU_DISPLAYS[@]}")
+_ZSUGGESTION_MENU_DESCRIPTIONS=("${_ZSUGGESTION_MENU_DISPLAYS[@]}")
 _zsuggestion_menu_sort
-print -r -- "${{(j:,:)_ZSUGGESTION_MENU_DISPLAYS}}"
-print -r -- "${{(j:,:)_ZSUGGESTION_MENU_ACCEPTS}}"
+print -r -- "${(j:,:)_ZSUGGESTION_MENU_DISPLAYS}"
+print -r -- "${(j:,:)_ZSUGGESTION_MENU_ACCEPTS}"
 "#,
-            helpers = &integration[start..end]
-        );
-        let output = std::process::Command::new(zsh)
-            .args(["-f", "-c", &script])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        ) else {
+            return;
+        };
         let order = "--create,main,--track,cmd,src/,notes.md,main.rs,ghost,old\n";
-        assert_eq!(
-            String::from_utf8(output.stdout).unwrap(),
-            format!("{order}{order}")
-        );
+        assert_eq!(output, format!("{order}{order}"));
     }
 
     #[test]
     fn used_words_lead_native_rows() {
-        let Ok(zsh) = which_zsh() else { return };
-        let integration = zsh_integration(&Settings::default()).unwrap();
-        let start = integration
-            .find("  _zsuggestion_candidate_rank() {")
-            .unwrap();
-        let end = integration.find("  _zsuggestion_menu_publish() {").unwrap();
-        let script = format!(
-            r#"{helpers}
-rows() {{
+        let Some(output) = run_zsh(
+            &[ROWS],
+            r#"rows() {
   _ZSUGGESTION_MENU_REQUEST_BUFFER="$1"; local limit=$2; shift 2
   _ZSUGGESTION_MENU_DISPLAYS=("$_ZSUGGESTION_MENU_REQUEST_BUFFER"src/)
   _ZSUGGESTION_MENU_ACCEPTS=(src/); _ZSUGGESTION_MENU_DESCRIPTIONS=('')
   _ZSUGGESTION_MENU_KINDS=(directory); _ZSUGGESTION_MENU_SOURCES=(filesystem)
   _ZSUGGESTION_NATIVE_DISPLAYS=("$@"); _ZSUGGESTION_NATIVE_ACCEPTS=("$@")
   _ZSUGGESTION_NATIVE_DESCRIPTIONS=("$@")
-  _ZSUGGESTION_NATIVE_KINDS=("${{@/*/subcommand}}")
+  _ZSUGGESTION_NATIVE_KINDS=("${@/*/subcommand}")
   _zsuggestion_menu_merge_native $limit
   _zsuggestion_menu_sort
-  print -r -- "${{(j:,:)_ZSUGGESTION_MENU_DISPLAYS}}"
-}}
+  print -r -- "${(j:,:)_ZSUGGESTION_MENU_DISPLAYS}"
+}
 _ZSUGGESTION_USED_WORDS=(push status src/)
 rows 'git ' 9 'git add' 'git am' 'git push' 'git status'
 rows 'git ' 2 'git add' 'git am' 'git push' 'git status'
@@ -233,15 +241,11 @@ rows 'git log --' 9 'git log --all' 'git log --stat='
 _ZSUGGESTION_USED_WORDS=()
 rows 'git ' 9 'git add' 'git am'
 "#,
-            helpers = &integration[start..end]
-        );
-        let output = std::process::Command::new(zsh)
-            .args(["-f", "-c", &script])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        ) else {
+            return;
+        };
         assert_eq!(
-            String::from_utf8(output.stdout).unwrap(),
+            output,
             "git push,git status,git add,git am,git src/\n\
              git push,git status,git add,git src/\n\
              git p,git prune,git push,git pull,git psrc/\n\
@@ -252,99 +256,61 @@ rows 'git ' 9 'git add' 'git am'
 
     #[test]
     fn search_results_keep_their_order() {
-        let Ok(zsh) = which_zsh() else { return };
-        let integration = zsh_integration(&Settings::default()).unwrap();
-        let part = |from: &str, to: &str| {
-            &integration[integration.find(from).unwrap()..integration.find(to).unwrap()]
-        };
-        let script = format!(
-            r#"{list}{publish}
-zle() {{ : }}
-publish() {{
+        let Some(output) = run_zsh(
+            &[ROWS, MENU],
+            r#"zle() { : }
+publish() {
   _ZSUGGESTION_FUZZY_ACTIVE=$1
   _ZSUGGESTION_DAEMON_KINDS=(history command history)
   _ZSUGGESTION_DAEMON_SOURCES=(history command history)
   _ZSUGGESTION_DAEMON_DISPLAYS=('git push' git 'git log')
-  _ZSUGGESTION_DAEMON_ACCEPTS=("${{_ZSUGGESTION_DAEMON_DISPLAYS[@]}}")
-  _ZSUGGESTION_DAEMON_DESCRIPTIONS=("${{_ZSUGGESTION_DAEMON_DISPLAYS[@]}}")
+  _ZSUGGESTION_DAEMON_ACCEPTS=("${_ZSUGGESTION_DAEMON_DISPLAYS[@]}")
+  _ZSUGGESTION_DAEMON_DESCRIPTIONS=("${_ZSUGGESTION_DAEMON_DISPLAYS[@]}")
   _zsuggestion_menu_publish
-  print -r -- "${{(j:,:)_ZSUGGESTION_MENU_DISPLAYS}}"
-}}
+  print -r -- "${(j:,:)_ZSUGGESTION_MENU_DISPLAYS}"
+}
 publish 1
 publish 0
 "#,
-            list = part(
-                "  _zsuggestion_menu_pick() {",
-                "  _zsuggestion_menu_render() {"
-            ),
-            publish = part(
-                "  _zsuggestion_candidate_rank() {",
-                "  _zsuggestion_menu_request_ready() {"
-            ),
-        );
-        let output = std::process::Command::new(zsh)
-            .args(["-f", "-c", &script])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(
-            String::from_utf8(output.stdout).unwrap(),
-            "git push,git,git log\ngit,git push,git log\n"
-        );
+        ) else {
+            return;
+        };
+        assert_eq!(output, "git push,git,git log\ngit,git push,git log\n");
     }
 
     #[test]
     fn selection_follows_the_row_the_user_moved_to() {
-        let Ok(zsh) = which_zsh() else { return };
-        let integration = zsh_integration(&Settings::default()).unwrap();
-        let start = integration.find("  _zsuggestion_menu_pick() {").unwrap();
-        let end = integration.find("  _zsuggestion_menu_render() {").unwrap();
         // move TO_INDEX ROWS...: the user selects a row of the first list, then
         // the rows change to each following list.
-        let script = format!(
-            r#"{helpers}
-_ZSUGGESTION_FUZZY_ACTIVE=0
-move() {{
+        let Some(output) = run_zsh(
+            &[ROWS],
+            r#"_ZSUGGESTION_FUZZY_ACTIVE=0
+move() {
   local index=$1; shift
-  _ZSUGGESTION_MENU_DISPLAYS=(${{=1}}); shift
+  _ZSUGGESTION_MENU_DISPLAYS=(${=1}); shift
   _ZSUGGESTION_MENU_INDEX=$index; _zsuggestion_menu_pick
   local -a selected
   while (( $# )); do
-    _ZSUGGESTION_MENU_DISPLAYS=(${{=1}}); shift
+    _ZSUGGESTION_MENU_DISPLAYS=(${=1}); shift
     _zsuggestion_menu_reselect
-    selected+=("${{_ZSUGGESTION_MENU_DISPLAYS[$_ZSUGGESTION_MENU_INDEX]}}")
+    selected+=("${_ZSUGGESTION_MENU_DISPLAYS[$_ZSUGGESTION_MENU_INDEX]}")
   done
   print -r -- "$selected"
-}}
+}
 move 3 'a b c' 's t a b c'
 move 2 's t a' 'a' 's t a'
 move 1 'a b' 's a b'
 move 2 'h1 h2' 'a h1 h2'
 move 3 'a h1 h2' 'a b h1'
 "#,
-            helpers = &integration[start..end]
-        );
-        let output = std::process::Command::new(zsh)
-            .args(["-f", "-c", &script])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(
-            String::from_utf8(output.stdout).unwrap(),
-            "c\na t\ns\nh2\na\n"
-        );
+        ) else {
+            return;
+        };
+        assert_eq!(output, "c\na t\ns\nh2\na\n");
     }
 
     #[test]
     fn zsh_syntax_check_matches_daemon() {
-        let Ok(zsh) = which_zsh() else { return };
-        let integration = zsh_integration(&Settings::default()).unwrap();
-        let start = integration
-            .find("  _zsuggestion_has_unquoted_syntax() {")
-            .unwrap();
-        let end = integration
-            .find("  # Succeeds when the command word of $1")
-            .unwrap();
         let inputs = [
             "cd src",
             "cd 'a;b'",
@@ -359,18 +325,16 @@ move 3 'a h1 h2' 'a b h1'
             "cd $(pwd)",
             "cd a > b",
         ];
-        let mut script = integration[start..end].to_owned();
+        let mut script = String::new();
         for input in inputs {
             script.push_str(&format!(
                 "_zsuggestion_has_unquoted_syntax {} && print 1 || print 0\n",
                 shell_quote(input)
             ));
         }
-        let output = std::process::Command::new(zsh)
-            .args(["-f", "-c", &script])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        let Some(output) = run_zsh(&[ROWS], &script) else {
+            return;
+        };
         let expected: String = inputs
             .iter()
             .map(|input| {
@@ -381,19 +345,11 @@ move 3 'a h1 h2' 'a b h1'
                 }
             })
             .collect();
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+        assert_eq!(output, expected);
     }
 
     fn shell_quote(value: &str) -> String {
         format!("'{}'", value.replace('\'', r"'\''"))
-    }
-
-    fn which_zsh() -> Result<&'static str, ()> {
-        std::process::Command::new("zsh")
-            .args(["-fc", "true"])
-            .status()
-            .map_err(|_| ())
-            .and_then(|status| if status.success() { Ok("zsh") } else { Err(()) })
     }
 
     #[test]

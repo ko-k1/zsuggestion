@@ -190,6 +190,6 @@ test/
   zle_integration.rs end-to-end ZLE test driven through tmux
 ```
 
-Edit the Zsh frontend in `src/shell/zsuggestion.zsh`; it is embedded with
-`include_str!`, so a rebuild picks up changes. CI runs `zsh -n` on it, and a
+Edit the Zsh frontend in `src/shell/zsh/`; its parts are embedded with
+`include_str!`, so a rebuild picks up changes. CI runs `zsh -n` on them, and a
 unit test syntax-checks the rendered output.
