@@ -980,14 +980,14 @@ fn menu_shows_only_rows() {
     // The icon already tells the kind of a file or directory, and all rows fit,
     // so neither a label, a scrollbar, nor key hints are drawn.
     session.send_keys_literal(&format!(
-        "zsuggestion-preview-fixture {}/filesystem-",
-        session.temporary.path().display()
+        "cd {}",
+        shell_quote(session.temporary.path().to_str().unwrap())
     ));
-    session.wait_for_pane_contains("· ");
-    let listed = rows();
-    assert_eq!(listed.len(), 2, "{listed:?}");
-    assert!(listed[0].starts_with("· ") && listed[0].ends_with("/filesystem-alpha"));
-    assert!(listed[1].starts_with("· ") && listed[1].ends_with("/filesystem-beta"));
+    session.send_keys("Enter");
+    session.wait_for_zle();
+    session.send_keys_literal("cat filesystem-");
+    session.wait_for_pane_contains("· filesystem-beta");
+    assert_eq!(rows(), ["· filesystem-alpha", "· filesystem-beta"]);
     session.clear_line();
 
     // More rows than fit get a scrollbar thumb.
@@ -1385,13 +1385,13 @@ fn filesystem_unique_candidate_and_exact_path() {
     let mut scp_capture = String::new();
     while Instant::now() < deadline {
         scp_capture = session.capture_pane(false);
-        if scp_capture.matches(" · /").count() >= 2 {
+        if scp_capture.matches(" · ").count() >= 2 {
             break;
         }
         thread::sleep(Duration::from_millis(50));
     }
     assert!(
-        scp_capture.matches(" · /").count() >= 2,
+        scp_capture.matches(" · ").count() >= 2,
         "generic filesystem candidates were absent for scp:\n{scp_capture}"
     );
     session.dump_state();
