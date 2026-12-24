@@ -25,6 +25,14 @@ Zsh / future PTY UI
    SQLite shared state
 ```
 
+The daemon sleeps until a client connects. Clients start it when none answers,
+and wait for a stopping one to release its lock first. After answering a request
+the daemon checks whether its program file was replaced, for example by an
+upgrade; if so it stops, and the next request starts the new version. A ping
+does not end it, because clients ping before a request that must not be sent
+twice. A protocol version it does not support has the same effect: the client
+stops the old daemon and starts its own.
+
 ## Shared state
 
 The daemon owns one SQLite connection in WAL mode with a bounded busy timeout.
@@ -37,16 +45,22 @@ Command descriptions, parsed root options, subcommands, and documented option
 values live in a separate owner-private JSON cache keyed by executable identity.
 Cache misses expire after one day; descriptions expire after 30 days or when
 the executable changes. Cache loading is independent of the history database
-and its completion lock.
+and its completion lock. A request compares the modification times of the `PATH`
+directories with the last scan, at most once per second, and lists the commands
+again when one differs. `PATH` itself is the one the daemon was started with.
 
 The shell sends only command text, working directory, timestamp, session ID,
 and exit code. zsuggestion never collects stdout, stderr, environment values,
 or command dependency graphs.
 
 Imported history is tracked by canonical path, size, and modification time, so
-an unchanged history file is not re-parsed on every shell start. History
-candidates are ordered by latest observation first, with same-directory use,
-successful exits, frequency, and command text as deterministic tie-breakers.
+an unchanged history file is not re-parsed on every shell start. Zsh
+writes recorded commands to that file too, so a command's use count is the
+larger of its recorded and imported runs, and its recorded exit codes decide
+whether it was ever found. Completion lists history used in the current
+directory first, then by latest observation; entries that failed the only time
+they ran end their group unless `history.successful_first` is off. Search takes
+history by latest observation alone.
 
 ## Completion tiers
 
@@ -56,7 +70,9 @@ Providers are queried in strict order:
    word.
 2. Parsed and cached root-command options, subcommands, and values for the
    current command context.
-3. Bounded local filesystem matches at argument positions. For simple command
+3. Local filesystem matches at argument positions, bounded by the time spent
+   reading the directory. Directories precede files, and each keeps at least
+   half of the row budget when both have enough matches. For simple command
    lines, commands whose operands must be directories (`cd`, `pushd`, `mkdir`,
    `rmdir`) receive directories only, and commands that take no paths (`popd`,
    `dirs`) receive none. Compound commands, assignments, and wrappers fall
@@ -73,18 +89,27 @@ Providers are queried in strict order:
 
 The rendered menu keeps provider order within the regular suggestion tier:
 installed commands, then per-command options, subcommands, and values, then
-directories and files, followed by remaining native candidates. Recorded
-history sorts last and forms a separate list: the popup draws only the list
-that holds the selection, so history rows never appear among regular ones.
-Moving past the last regular row opens the history list, whose rows show whole
-command lines; the regular footer shows its size. While native completion is
-pending and no regular row is known, history is held back for about 300 ms, so
-it does not stand in for flags or subcommands that are about to arrive. Fuzzy
-search ranks all sources together and stays a single list. A history row that
+directories and files, followed by remaining native candidates. The daemon
+orders commands, options, subcommands, and values by an exact match, then in
+the order recorded history lists their use at that position, then by provider
+order, and applies the tier budget afterwards. It also sends the words used at
+that position, so that the frontend ranks native rows of the same kind among
+them; unused native rows follow in Zsh's order. The limit on native rows does
+not apply to used words. Recorded history sorts last and forms a separate list:
+the popup draws only the list that holds the selection, so history rows never
+appear among regular ones. Moving past the last regular row opens the history
+list, whose rows show whole command lines; the regular footer shows its size.
+While native completion is pending and no regular row is known, history is held
+back for about 300 ms, so it does not stand in for flags or subcommands that
+are about to arrive. Fuzzy search ranks all sources together and stays a single
+list in order of match quality; among equally good matches, commands in use
+precede history, which precedes other commands. When rows change while the user
+is choosing, the selection follows the row they moved to. A history row that
 duplicates a regular suggestion of any kind, including a native one, is
-replaced by the regular row. Duplicates ignore trailing whitespace and, for
-commands whose operands are paths, a trailing `/`; other commands (such as `git
-checkout`) keep `src` and `src/` distinct.
+replaced by the regular row, and an entry that is only a command name is never
+listed as history outside `Ctrl-R`. Duplicates ignore trailing whitespace and,
+for commands whose operands are paths, a trailing `/`; other commands (such as
+`git checkout`) keep `src` and `src/` distinct.
 
 Shell aliases are shell-local, so the frontend sends them with each request
 rather than registering them with the shared daemon. While the command word is
@@ -152,6 +177,7 @@ src/
       mod.rs         command, structured, and history tiers
       context.rs     root-option, subcommand, and option-value contexts
       segments.rs    segment acceptance for history candidates
+      usage.rs       recency of the words recorded at the cursor
       tiers/
         aliases.rs   alias validation, candidates, leading-alias expansion
         filesystem.rs bounded path candidates

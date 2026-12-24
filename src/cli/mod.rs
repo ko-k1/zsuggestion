@@ -32,7 +32,12 @@ pub enum Command {
     Daemon,
     /// Record a completed command in shared history.
     Record {
-        #[arg(long, required_unless_present = "stdin", conflicts_with = "stdin")]
+        #[arg(
+            long,
+            required_unless_present = "stdin",
+            conflicts_with = "stdin",
+            allow_hyphen_values = true
+        )]
         command: Option<String>,
         #[arg(long)]
         stdin: bool,
@@ -45,7 +50,12 @@ pub enum Command {
     },
     /// Return conservative history completions for the current buffer.
     Complete {
-        #[arg(long, required_unless_present = "stdin", conflicts_with = "stdin")]
+        #[arg(
+            long,
+            required_unless_present = "stdin",
+            conflicts_with = "stdin",
+            allow_hyphen_values = true
+        )]
         buffer: Option<String>,
         #[arg(long)]
         stdin: bool,
@@ -64,7 +74,7 @@ pub enum Command {
     },
     /// Fuzzy-rank shared history and installed commands with fzf.
     Fuzzy {
-        #[arg(long, default_value = "")]
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
         query: String,
         #[arg(long)]
         cwd: PathBuf,
@@ -87,7 +97,7 @@ pub enum Command {
     /// Execute a bounded preview for a supported read-only command.
     #[command(name = "preview-command")]
     Preview {
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         line: String,
         #[arg(long)]
         cwd: PathBuf,
@@ -294,6 +304,19 @@ mod tests {
     #[test]
     fn cli_definition_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn typed_text_may_start_with_a_dash() {
+        for (subcommand, option) in [("fuzzy", "--query"), ("preview-command", "--line")] {
+            let arguments = ["zsuggestion", subcommand, option, "-rf", "--cwd", "/"];
+            match Cli::try_parse_from(arguments).unwrap().command {
+                Command::Fuzzy { query: text, .. } | Command::Preview { line: text, .. } => {
+                    assert_eq!(text, "-rf");
+                }
+                command => panic!("unexpected command: {command:?}"),
+            }
+        }
     }
 
     #[test]

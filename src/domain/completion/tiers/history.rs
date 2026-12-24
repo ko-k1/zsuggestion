@@ -7,60 +7,52 @@
 //! History is recorded across directories, so an entry may name paths that do
 //! not exist from the current working directory. Entries whose not-yet-typed
 //! words reference such paths are dropped rather than offered as completions.
+//! Entries that are only a command name are dropped too: they repeat what the
+//! command tier offers.
 
 use std::path::Path;
-
-use anyhow::Result;
 
 use super::filesystem::{
     current_argument_start, explicit_path_token, resolve_directory, unescape_path_token,
 };
 use super::paths;
-use crate::persistence::Store;
+use crate::persistence::HistoryCandidate;
 use crate::transport::protocol::{Candidate, CandidateKind, CandidateSource};
 
-pub(crate) fn candidates(
-    store: &Store,
-    prefix: &str,
-    cwd: &str,
-    limit: usize,
-    successful_first: bool,
-) -> Result<Vec<Candidate>> {
-    let mut candidates = Vec::new();
-    // Over-fetch so entries rejected for missing paths do not starve the tier.
-    let fetch = limit.saturating_mul(4).min(256).max(limit);
-    for history in store.history_candidates(prefix, cwd, fetch, successful_first)? {
-        let Some(suffix) = history.command.strip_prefix(prefix) else {
-            continue;
-        };
-        if suffix.is_empty() || !paths_plausible(prefix, &history.command, cwd) {
-            continue;
+/// Turns `recorded` lines that extend `prefix` into candidates, in order. The
+/// checks run on demand, so taking a few rows inspects only a few entries.
+pub(crate) fn candidates<'a>(
+    recorded: &'a [HistoryCandidate],
+    prefix: &'a str,
+    cwd: &'a str,
+) -> impl Iterator<Item = Candidate> + 'a {
+    recorded.iter().filter_map(move |history| {
+        let suffix = history.command.strip_prefix(prefix)?;
+        if suffix.is_empty()
+            || is_bare_command(&history.command)
+            || !paths_plausible(prefix, &history.command, cwd)
+        {
+            return None;
         }
-        let candidate = Candidate {
+        Some(Candidate {
             display: sanitize_display(&history.command),
             description: description(history.uses, history.same_cwd),
             description_pending: false,
             kind: CandidateKind::History,
             insert_text: suffix.to_owned(),
-            // `complete` overrides this for segment acceptance; full-line
-            // acceptance re-inserts the suffix.
             accept_text: suffix.to_owned(),
             source: CandidateSource::History,
-        };
-        // Path-operand slash equivalence is applied by `domain::complete`,
-        // which knows the command; here only trailing whitespace is ignored.
-        if candidates
-            .iter()
-            .any(|existing: &Candidate| existing.display.trim_end() == candidate.display.trim_end())
-        {
-            continue;
-        }
-        candidates.push(candidate);
-        if candidates.len() == limit {
-            break;
-        }
-    }
-    Ok(candidates)
+        })
+    })
+}
+
+/// Returns whether `command` is a command name without arguments. Paths and
+/// compound commands say more than a name, so they are not bare.
+pub(crate) fn is_bare_command(command: &str) -> bool {
+    let command = command.trim_end();
+    !command.contains('/')
+        && current_argument_start(command).is_none()
+        && !paths::has_unquoted_syntax(command)
 }
 
 /// Returns whether every word of `command` past the typed `prefix` that is a
@@ -523,6 +515,13 @@ mod tests {
     use super::*;
     use crate::persistence::Store;
 
+    fn offered(store: &Store, prefix: &str, cwd: &str) -> Vec<String> {
+        let recorded = store.history_candidates(prefix, cwd, 1024, true).unwrap();
+        candidates(&recorded, prefix, cwd)
+            .map(|candidate| candidate.display)
+            .collect()
+    }
+
     #[test]
     fn describes_history_usage_and_directory() {
         assert_eq!(description(1, true), "used here");
@@ -564,13 +563,7 @@ mod tests {
         ] {
             store.record(command, "/other", 0, 1, "test", true).unwrap();
         }
-        let offered = |prefix: &str| -> Vec<String> {
-            candidates(&store, prefix, cwd, 32, true)
-                .unwrap()
-                .into_iter()
-                .map(|candidate| candidate.display)
-                .collect()
-        };
+        let offered = |prefix: &str| offered(&store, prefix, cwd);
 
         let mut cat = offered("cat ");
         cat.sort();
@@ -623,13 +616,7 @@ mod tests {
         ] {
             store.record(command, "/other", 0, 1, "test", true).unwrap();
         }
-        let offered = |prefix: &str| -> Vec<String> {
-            candidates(&store, prefix, cwd, 32, true)
-                .unwrap()
-                .into_iter()
-                .map(|candidate| candidate.display)
-                .collect()
-        };
+        let offered = |prefix: &str| offered(&store, prefix, cwd);
 
         assert_eq!(
             offered("sudo "),
@@ -690,11 +677,7 @@ mod tests {
             .record("git checkout feature/login", cwd, 0, 2, "test", true)
             .unwrap();
 
-        let offered: Vec<String> = candidates(&store, "git ", cwd, 32, true)
-            .unwrap()
-            .into_iter()
-            .map(|candidate| candidate.display)
-            .collect();
+        let offered = offered(&store, "git ", cwd);
         assert_eq!(offered, ["git checkout feature/login"]);
     }
 
@@ -713,13 +696,7 @@ mod tests {
         ] {
             store.record(command, cwd, 0, 1, "test", true).unwrap();
         }
-        let offered = |prefix: &str| -> Vec<String> {
-            candidates(&store, prefix, cwd, 32, true)
-                .unwrap()
-                .into_iter()
-                .map(|candidate| candidate.display)
-                .collect()
-        };
+        let offered = |prefix: &str| offered(&store, prefix, cwd);
 
         assert_eq!(offered("python "), ["python manage.py migrate"]);
         assert_eq!(offered("bash "), ["bash deploy.sh production"]);
@@ -738,11 +715,7 @@ mod tests {
             .record("mkdir generated", cwd, 0, 1, "test", true)
             .unwrap();
 
-        let offered: Vec<String> = candidates(&store, "mkdir ", cwd, 32, true)
-            .unwrap()
-            .into_iter()
-            .map(|candidate| candidate.display)
-            .collect();
+        let offered = offered(&store, "mkdir ", cwd);
         assert_eq!(offered, ["mkdir generated"]);
     }
 
@@ -756,23 +729,22 @@ mod tests {
             .record("cat notes.md # reviewed", cwd, 0, 1, "test", true)
             .unwrap();
 
-        let offered: Vec<String> = candidates(&store, "cat ", cwd, 32, true)
-            .unwrap()
-            .into_iter()
-            .map(|candidate| candidate.display)
-            .collect();
+        let offered = offered(&store, "cat ", cwd);
         assert_eq!(offered, ["cat notes.md # reviewed"]);
     }
 
     #[test]
-    fn large_limits_do_not_panic() {
+    fn skips_entries_that_are_only_a_command_name() {
         let directory = tempfile::tempdir().unwrap();
         let cwd = directory.path().to_str().unwrap();
+        std::fs::write(directory.path().join("run.sh"), "").unwrap();
         let store = Store::in_memory().unwrap();
-        store.record("git status", cwd, 0, 1, "test", true).unwrap();
+        for command in ["git", "gitk ", "git log", "git&", "./run.sh"] {
+            store.record(command, cwd, 0, 1, "test", true).unwrap();
+        }
 
-        let candidates = candidates(&store, "git ", cwd, 300, true).unwrap();
-        assert_eq!(candidates.len(), 1);
+        assert_eq!(offered(&store, "g", cwd), ["git log", "git&"]);
+        assert_eq!(offered(&store, "./", cwd), ["./run.sh"]);
     }
 
     #[test]
@@ -789,7 +761,6 @@ mod tests {
         store
             .record("git status", "/repo", 0, 100, "test", true)
             .unwrap();
-        let candidates = candidates(&store, "git status", "/repo", 10, true).unwrap();
-        assert!(candidates.is_empty());
+        assert!(offered(&store, "git status", "/repo").is_empty());
     }
 }

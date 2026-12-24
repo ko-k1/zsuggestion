@@ -29,6 +29,23 @@ pub struct HistoryCandidate {
     pub uses: usize,
 }
 
+/// How often a command ran. Zsh also writes the lines zsuggestion records to
+/// its history file, so an imported line and a recorded one can be the same
+/// run. Only recorded lines have an exit code.
+const USES: &str = "MAX(COUNT(exit_code), COUNT(*) - COUNT(exit_code))";
+
+/// Rejects commands that only ever failed as not found (127) or not executable
+/// (126). Imported lines have no exit code, so they are trusted only when the
+/// command was never recorded; otherwise an import would bring typos back.
+const WAS_FOUND: &str = "(COUNT(exit_code) = 0
+    OR SUM(CASE WHEN exit_code NOT IN (126, 127) THEN 1 ELSE 0 END) > 0)";
+
+/// Recognizes a line that failed the only time it ran, which is often a typo
+/// (`git stats`). An exit code above 128 means a signal such as Ctrl-C, the
+/// usual way to end a server, so it does not count as a failure.
+const FAILED_ONCE: &str = "(COUNT(*) - COUNT(exit_code) <= 1 AND COUNT(exit_code) = 1
+    AND MAX(exit_code) BETWEEN 1 AND 128)";
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let connection = Connection::open(path)
@@ -109,6 +126,10 @@ impl Store {
         Ok(true)
     }
 
+    /// Returns the lines that start with `prefix` for the completion menu:
+    /// lines used in `cwd` first, most recent first within each group. With
+    /// `successful_first`, lines that failed the only time they ran end their
+    /// group.
     pub fn history_candidates(
         &self,
         prefix: &str,
@@ -117,79 +138,48 @@ impl Store {
         successful_first: bool,
     ) -> Result<Vec<HistoryCandidate>> {
         let pattern = format!("{}%", escape_like(prefix));
-        let success_order = i64::from(successful_first);
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare(&format!(
             "SELECT
                 command,
                 MAX(CASE WHEN cwd = ?2 THEN 1 ELSE 0 END) AS same_cwd,
-                SUM(CASE WHEN exit_code = 0 THEN 1 ELSE 0 END) AS successes,
-                MAX(observed_at_ms) AS latest,
-                COUNT(*) AS uses
+                {USES} AS uses,
+                MAX(observed_at_ms) AS latest
              FROM command_events
              WHERE command LIKE ?1 ESCAPE '\\' AND command <> ?3
-              GROUP BY command
-             -- Drop commands that only ever failed as not found (127) or not
-             -- executable (126); imported events have NULL exit codes and stay.
-             HAVING SUM(CASE WHEN exit_code IN (126, 127) THEN 0 ELSE 1 END) > 0
-              ORDER BY
-                latest DESC,
+             GROUP BY command
+             HAVING {WAS_FOUND}
+             ORDER BY
                 same_cwd DESC,
-                CASE WHEN ?5 = 1 AND successes > 0 THEN 1 ELSE 0 END DESC,
+                CASE WHEN ?5 AND {FAILED_ONCE} THEN 1 ELSE 0 END,
+                latest DESC,
                 uses DESC,
-                command ASC
+                command
              LIMIT ?4",
-        )?;
+        ))?;
         let rows = statement.query_map(
-            params![pattern, cwd, prefix, limit as i64, success_order],
-            |row| {
-                Ok(HistoryCandidate {
-                    command: row.get(0)?,
-                    same_cwd: row.get::<_, i64>(1)? != 0,
-                    uses: row.get::<_, i64>(4)?.max(0) as usize,
-                })
-            },
+            params![pattern, cwd, prefix, limit as i64, successful_first],
+            history_candidate,
         )?;
-        rows.collect::<rusqlite::Result<Vec<HistoryCandidate>>>()
+        rows.collect::<rusqlite::Result<_>>()
             .context("failed to read history candidates")
     }
 
-    pub fn history_inventory(
-        &self,
-        cwd: &str,
-        limit: usize,
-        successful_first: bool,
-    ) -> Result<Vec<HistoryCandidate>> {
-        let success_order = i64::from(successful_first);
-        let mut statement = self.connection.prepare(
+    /// Returns the lines that search considers, most recent first.
+    pub fn history_inventory(&self, cwd: &str, limit: usize) -> Result<Vec<HistoryCandidate>> {
+        let mut statement = self.connection.prepare(&format!(
             "SELECT
                 command,
                 MAX(CASE WHEN cwd = ?1 THEN 1 ELSE 0 END) AS same_cwd,
-                SUM(CASE WHEN exit_code = 0 THEN 1 ELSE 0 END) AS successes,
-                MAX(observed_at_ms) AS latest,
-                COUNT(*) AS uses
+                {USES} AS uses,
+                MAX(observed_at_ms) AS latest
              FROM command_events
-              GROUP BY command
-             -- Keep fuzzy history consistent with exact-prefix history:
-             -- never suggest a command that only ever failed as not found
-             -- (127) or not executable (126). Imported events have NULL exit
-             -- codes and stay.
-             HAVING SUM(CASE WHEN exit_code IN (126, 127) THEN 0 ELSE 1 END) > 0
-              ORDER BY
-                latest DESC,
-                same_cwd DESC,
-                CASE WHEN ?3 = 1 AND successes > 0 THEN 1 ELSE 0 END DESC,
-                uses DESC,
-                command ASC
+             GROUP BY command
+             HAVING {WAS_FOUND}
+             ORDER BY latest DESC, uses DESC, command
              LIMIT ?2",
-        )?;
-        let rows = statement.query_map(params![cwd, limit as i64, success_order], |row| {
-            Ok(HistoryCandidate {
-                command: row.get(0)?,
-                same_cwd: row.get::<_, i64>(1)? != 0,
-                uses: row.get::<_, i64>(4)?.max(0) as usize,
-            })
-        })?;
-        rows.collect::<rusqlite::Result<Vec<HistoryCandidate>>>()
+        ))?;
+        let rows = statement.query_map(params![cwd, limit as i64], history_candidate)?;
+        rows.collect::<rusqlite::Result<_>>()
             .context("failed to read fuzzy history inventory")
     }
 
@@ -287,6 +277,14 @@ impl Store {
             skipped: false,
         })
     }
+}
+
+fn history_candidate(row: &rusqlite::Row) -> rusqlite::Result<HistoryCandidate> {
+    Ok(HistoryCandidate {
+        command: row.get("command")?,
+        same_cwd: row.get("same_cwd")?,
+        uses: row.get::<_, i64>("uses")?.max(0) as usize,
+    })
 }
 
 /// Zsh writes `$HISTFILE` metafied: bytes 0x83..=0xa2 (and NUL) become 0x83
@@ -393,32 +391,46 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn ranks_recent_history_before_directory_success_and_usage() {
+    fn ranks_the_directory_then_lines_that_worked_then_the_latest() {
         let store = Store::in_memory().unwrap();
-        for observed_at_ms in 10..20 {
+        let mut now = 0;
+        for (command, cwd, exit_code) in [
+            ("git switch main", "/repo", 0),
+            ("git status", "/repo", 0),
+            ("git serve", "/repo", 130),
+            ("git stash", "/other", 0),
+            ("git stats", "/repo", 1),
+        ] {
+            now += 1;
             store
-                .record("git switch main", "/repo", 0, observed_at_ms, "one", true)
+                .record(command, cwd, exit_code, now, "one", true)
                 .unwrap();
         }
-        store
-            .record("git status", "/other", 0, 300, "one", true)
-            .unwrap();
-        store
-            .record("git stash", "/repo", 1, 200, "one", true)
-            .unwrap();
-
-        let candidates = store
-            .history_candidates("git s", "/repo", 10, true)
-            .unwrap();
-        assert!(!candidates[0].same_cwd);
-        assert!(candidates[1].same_cwd);
-        assert_eq!(
-            candidates
+        let commands = |successful_first| -> Vec<_> {
+            store
+                .history_candidates("git s", "/repo", 10, successful_first)
+                .unwrap()
                 .into_iter()
                 .map(|candidate| candidate.command)
-                .collect::<Vec<_>>(),
-            vec!["git status", "git stash", "git switch main"]
+                .collect()
+        };
+        assert_eq!(
+            commands(true),
+            [
+                "git serve",
+                "git status",
+                "git switch main",
+                "git stats",
+                "git stash"
+            ]
         );
+        assert_eq!(commands(false)[0], "git stats");
+
+        // A line that was run again is not a typo, whatever its exit codes.
+        store
+            .record("git stats", "/repo", 1, now + 1, "one", true)
+            .unwrap();
+        assert_eq!(commands(true)[0], "git stats");
     }
 
     #[test]
@@ -442,7 +454,7 @@ mod tests {
         assert_eq!(commands, ["tpyo --y"]);
 
         let inventory: Vec<_> = store
-            .history_inventory("/repo", 10, true)
+            .history_inventory("/repo", 10)
             .unwrap()
             .into_iter()
             .map(|candidate| candidate.command)
@@ -460,7 +472,7 @@ mod tests {
             .record("git status", "/other", 0, 200, "one", true)
             .unwrap();
 
-        let candidates = store.history_inventory("/repo", 10, true).unwrap();
+        let candidates = store.history_inventory("/repo", 10).unwrap();
         assert_eq!(candidates[0].command, "git status");
         assert!(
             candidates
@@ -514,6 +526,38 @@ mod tests {
                 .map(|candidate| candidate.command)
                 .collect::<Vec<_>>(),
             vec!["cargo check", "cargo test"]
+        );
+    }
+
+    #[test]
+    fn imports_neither_revive_typos_nor_count_a_run_twice() {
+        let directory = tempdir().unwrap();
+        let history = directory.path().join("history");
+        fs::write(&history, "gti status\ngit status\ngit log\ngit log\n").unwrap();
+        let mut store = Store::in_memory().unwrap();
+        let now = 1_700_000_000_000;
+        store
+            .record("gti status", "/repo", 127, now, "one", true)
+            .unwrap();
+        store
+            .record("git status", "/repo", 0, now + 1, "one", true)
+            .unwrap();
+        store.import_zsh_history(&history, true).unwrap();
+
+        let uses = |candidates: Vec<HistoryCandidate>| -> Vec<_> {
+            candidates
+                .into_iter()
+                .map(|candidate| (candidate.command, candidate.uses))
+                .collect()
+        };
+        let expected = [("git status".to_owned(), 1), ("git log".to_owned(), 2)];
+        assert_eq!(
+            uses(store.history_inventory("/repo", 10).unwrap()),
+            expected
+        );
+        assert_eq!(
+            uses(store.history_candidates("g", "/repo", 10, true).unwrap()),
+            expected
         );
     }
 

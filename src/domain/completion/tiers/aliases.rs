@@ -32,7 +32,7 @@ pub(crate) fn validate_aliases(aliases: &[Alias]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn alias_candidates(prefix: &str, aliases: &[Alias], limit: usize) -> Vec<Candidate> {
+pub(crate) fn alias_candidates(prefix: &str, aliases: &[Alias]) -> Vec<Candidate> {
     let mut matches: Vec<&Alias> = aliases
         .iter()
         .filter(|alias| alias.name.starts_with(prefix) && valid_command_prefix(&alias.name))
@@ -41,7 +41,6 @@ pub(crate) fn alias_candidates(prefix: &str, aliases: &[Alias], limit: usize) ->
     matches.dedup_by(|left, right| left.name == right.name);
     matches
         .into_iter()
-        .take(limit)
         .map(|alias| {
             let suffix = &alias.name[prefix.len()..];
             let insertion = if suffix.is_empty() { " " } else { suffix };

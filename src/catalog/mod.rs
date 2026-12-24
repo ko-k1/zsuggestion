@@ -10,12 +10,15 @@ mod enrichment;
 mod inventory;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::mpsc::{SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+
+use inventory::Inventory;
 
 const CACHE_VERSION: u32 = 4;
 const CACHE_MAX_BYTES: u64 = 2 * 1024 * 1024;
@@ -79,8 +82,12 @@ pub struct ValueMatches {
 
 #[derive(Debug)]
 pub struct CommandCatalog {
-    entries: Vec<CommandEntry>,
-    jobs: HashMap<String, DescriptionJob>,
+    inventory: RwLock<Arc<Inventory>>,
+    /// The `PATH` value that `inventory` was read from.
+    path: Option<OsString>,
+    /// When the `PATH` directories were last looked at.
+    checked: Mutex<Instant>,
+    cache: Arc<Mutex<DescriptionCache>>,
     state: Arc<Mutex<EnrichmentState>>,
     queue: Option<SyncSender<DescriptionJob>>,
 }
@@ -158,23 +165,46 @@ impl Default for DescriptionCache {
 impl Default for CommandCatalog {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
-            jobs: HashMap::new(),
-            state: Arc::new(Mutex::new(EnrichmentState::default())),
+            inventory: RwLock::default(),
+            path: None,
+            checked: Mutex::new(Instant::now()),
+            cache: Arc::default(),
+            state: Arc::default(),
             queue: None,
         }
     }
 }
 
 impl CommandCatalog {
-    pub fn matching(&self, prefix: &str, limit: usize) -> Vec<CommandMatch> {
-        let mut state = self.state.lock().expect("command state lock poisoned");
-        self.entries
+    fn current(&self) -> Arc<Inventory> {
+        Arc::clone(&self.inventory.read().expect("inventory lock poisoned"))
+    }
+
+    /// Returns the commands whose names start with `prefix`: an exact match
+    /// first, then by `rank` (lower is better), then by name.
+    ///
+    /// Ranking happens before `limit` applies, and only returned commands are
+    /// queued for enrichment.
+    pub fn matching(
+        &self,
+        prefix: &str,
+        limit: usize,
+        rank: impl Fn(&str) -> usize,
+    ) -> Vec<CommandMatch> {
+        let inventory = self.current();
+        let mut matches: Vec<_> = inventory
+            .entries
             .iter()
             .filter(|entry| entry.name.starts_with(prefix))
+            .collect();
+        matches.sort_by_cached_key(|entry| (entry.name != prefix, rank(&entry.name)));
+
+        let mut state = self.state.lock().expect("command state lock poisoned");
+        matches
+            .into_iter()
             .take(limit)
             .map(|entry| {
-                let job = self.jobs.get(&entry.name);
+                let job = inventory.jobs.get(&entry.name);
                 let description = if job.is_some_and(|job| job.authored_description) {
                     entry.description.clone()
                 } else {
@@ -197,8 +227,9 @@ impl CommandCatalog {
             .collect()
     }
 
-    pub fn matching_options(&self, command: &str, prefix: &str, limit: usize) -> OptionMatches {
-        let Some(job) = self.jobs.get(command) else {
+    pub fn matching_options(&self, command: &str, prefix: &str) -> OptionMatches {
+        let inventory = self.current();
+        let Some(job) = inventory.jobs.get(command) else {
             return OptionMatches {
                 entries: Vec::new(),
                 pending: false,
@@ -212,19 +243,14 @@ impl CommandCatalog {
             .into_iter()
             .flatten()
             .filter(|option| option.spelling.starts_with(prefix))
-            .take(limit)
             .cloned()
             .collect();
         OptionMatches { entries, pending }
     }
 
-    pub fn matching_subcommands(
-        &self,
-        command: &str,
-        prefix: &str,
-        limit: usize,
-    ) -> SubcommandMatches {
-        let Some(job) = self.jobs.get(command) else {
+    pub fn matching_subcommands(&self, command: &str, prefix: &str) -> SubcommandMatches {
+        let inventory = self.current();
+        let Some(job) = inventory.jobs.get(command) else {
             return SubcommandMatches {
                 entries: Vec::new(),
                 pending: false,
@@ -238,20 +264,14 @@ impl CommandCatalog {
             .into_iter()
             .flatten()
             .filter(|subcommand| subcommand.name.starts_with(prefix))
-            .take(limit)
             .cloned()
             .collect();
         SubcommandMatches { entries, pending }
     }
 
-    pub fn matching_values(
-        &self,
-        command: &str,
-        option: &str,
-        prefix: &str,
-        limit: usize,
-    ) -> ValueMatches {
-        let Some(job) = self.jobs.get(command) else {
+    pub fn matching_values(&self, command: &str, option: &str, prefix: &str) -> ValueMatches {
+        let inventory = self.current();
+        let Some(job) = inventory.jobs.get(command) else {
             return ValueMatches {
                 entries: Vec::new(),
                 pending: false,
@@ -268,19 +288,20 @@ impl CommandCatalog {
             .into_iter()
             .flat_map(|values| &values.values)
             .filter(|value| value.value.starts_with(prefix))
-            .take(limit)
             .cloned()
             .collect();
         ValueMatches { entries, pending }
     }
 
     pub fn inventory(&self) -> Vec<CommandMatch> {
+        let inventory = self.current();
         let state = self.state.lock().expect("command state lock poisoned");
-        self.entries
+        inventory
+            .entries
             .iter()
             .map(|entry| CommandMatch {
                 name: entry.name.clone(),
-                description: if self
+                description: if inventory
                     .jobs
                     .get(&entry.name)
                     .is_some_and(|job| job.authored_description)
@@ -303,7 +324,10 @@ impl CommandCatalog {
         let mut entries: Vec<_> = entries.into_iter().collect();
         entries.sort_unstable_by(|left, right| left.name.cmp(&right.name));
         Self {
-            entries,
+            inventory: RwLock::new(Arc::new(Inventory {
+                entries,
+                ..Inventory::default()
+            })),
             ..Self::default()
         }
     }
@@ -352,10 +376,13 @@ impl CommandCatalog {
         );
         state.settled.insert(command.to_owned());
         Self {
-            entries: vec![entry],
-            jobs: HashMap::from([(command.to_owned(), job)]),
+            inventory: RwLock::new(Arc::new(Inventory {
+                entries: vec![entry],
+                jobs: HashMap::from([(command.to_owned(), job)]),
+                ..Inventory::default()
+            })),
             state: Arc::new(Mutex::new(state)),
-            queue: None,
+            ..Self::default()
         }
     }
 }
@@ -429,11 +456,85 @@ mod tests {
         ]);
 
         let names: Vec<_> = catalog
-            .matching("a", 10)
+            .matching("a", 10, |_| 0)
             .into_iter()
             .map(|entry| entry.name)
             .collect();
         assert_eq!(names, ["arch", "atlas"]);
+    }
+
+    fn only_job(job: DescriptionJob) -> RwLock<Arc<Inventory>> {
+        RwLock::new(Arc::new(Inventory {
+            jobs: HashMap::from([(job.name.clone(), job)]),
+            ..Inventory::default()
+        }))
+    }
+
+    #[test]
+    fn notices_installed_replaced_and_removed_programs() {
+        let directory = tempdir().unwrap();
+        let bin = directory.path().join("bin");
+        let install = |name: &str, body: &str| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::create_dir_all(&bin).unwrap();
+            // Replaced through a rename, as package managers do.
+            let temporary = bin.join(".new");
+            std::fs::write(&temporary, body).unwrap();
+            std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::rename(&temporary, bin.join(name)).unwrap();
+        };
+        let catalog = CommandCatalog::discover_in(
+            directory.path().join("cache.json"),
+            Some(bin.clone().into_os_string()),
+        );
+        let listed = || -> Vec<_> {
+            catalog.rescan_if_changed();
+            catalog
+                .matching("zsg-", 8, |_| 0)
+                .into_iter()
+                .map(|command| command.name)
+                .collect()
+        };
+        // The directory itself may appear later, too.
+        assert!(listed().is_empty());
+        install("zsg-one", "1");
+        assert_eq!(listed(), ["zsg-one"]);
+        install("zsg-two", "2");
+        assert_eq!(listed(), ["zsg-one", "zsg-two"]);
+
+        let remember = |name: &str| {
+            let mut state = catalog.state.lock().unwrap();
+            state.descriptions.insert(name.to_owned(), "old".to_owned());
+            state.settled.insert(name.to_owned());
+        };
+        remember("zsg-one");
+        remember("zsg-two");
+        install("zsg-two", "a newer version");
+        catalog.rescan_if_changed();
+        {
+            let state = catalog.state.lock().unwrap();
+            assert!(state.settled.contains("zsg-one"));
+            assert!(!state.settled.contains("zsg-two"));
+            assert!(!state.descriptions.contains_key("zsg-two"));
+        }
+        std::fs::remove_file(bin.join("zsg-one")).unwrap();
+        assert_eq!(listed(), ["zsg-two"]);
+    }
+
+    #[test]
+    fn ranks_matches_before_applying_the_limit() {
+        let catalog =
+            CommandCatalog::from_entries(["g", "g++", "gawk", "git"].map(|name| CommandEntry {
+                name: name.to_owned(),
+                description: String::new(),
+            }));
+
+        let names: Vec<_> = catalog
+            .matching("g", 2, |name| usize::from(name != "git"))
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(names, ["g", "git"]);
     }
 
     #[test]
@@ -511,17 +612,20 @@ mod tests {
             .descriptions
             .insert("cargo".to_owned(), "Parsed description".to_owned());
         let catalog = CommandCatalog {
-            entries: vec![CommandEntry {
-                name: "cargo".to_owned(),
-                description: "Rust package manager and build tool".to_owned(),
-            }],
-            jobs: HashMap::from([("cargo".to_owned(), job)]),
+            inventory: RwLock::new(Arc::new(Inventory {
+                entries: vec![CommandEntry {
+                    name: "cargo".to_owned(),
+                    description: "Rust package manager and build tool".to_owned(),
+                }],
+                jobs: HashMap::from([("cargo".to_owned(), job)]),
+                ..Inventory::default()
+            })),
             state: Arc::new(Mutex::new(state)),
-            queue: None,
+            ..CommandCatalog::default()
         };
 
         assert_eq!(
-            catalog.matching("cargo", 1)[0].description,
+            catalog.matching("cargo", 1, |_| 0)[0].description,
             "Rust package manager and build tool"
         );
     }
@@ -548,21 +652,16 @@ mod tests {
             ],
         );
         let catalog = CommandCatalog {
-            jobs: HashMap::from([("tool".to_owned(), test_job("tool", false))]),
+            inventory: only_job(test_job("tool", false)),
             state: Arc::new(Mutex::new(state)),
             ..CommandCatalog::default()
         };
 
-        let matches = catalog.matching_options("tool", "--", 1);
+        let matches = catalog.matching_options("tool", "--");
         assert_eq!(matches.entries[0].spelling, "--all");
         assert!(!matches.pending);
-        assert!(
-            catalog
-                .matching_options("unknown", "-", 10)
-                .entries
-                .is_empty()
-        );
-        assert!(!catalog.matching_options("unknown", "-", 10).pending);
+        assert!(catalog.matching_options("unknown", "-").entries.is_empty());
+        assert!(!catalog.matching_options("unknown", "-").pending);
     }
 
     #[test]
@@ -570,13 +669,13 @@ mod tests {
         let (sender, _receiver) = sync_channel(1);
         sender.try_send(test_job("queued", false)).unwrap();
         let catalog = CommandCatalog {
-            jobs: HashMap::from([("tool".to_owned(), test_job("tool", false))]),
+            inventory: only_job(test_job("tool", false)),
             queue: Some(sender),
             ..CommandCatalog::default()
         };
         let started = Instant::now();
 
-        let matches = catalog.matching_options("tool", "--", 10);
+        let matches = catalog.matching_options("tool", "--");
 
         assert!(matches.entries.is_empty());
         assert!(matches.pending);

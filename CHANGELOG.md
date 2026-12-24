@@ -30,6 +30,17 @@ headings that have no entries for a release.
   entries match, `Down` past the last suggestion opens them, and each is shown
   as a whole command. History opens by itself only when nothing else matches,
   and no longer flashes up before flags and subcommands arrive.
+- Commands, aliases, flags, and subcommands you used most recently are listed
+  first, including those that come from Zsh completion, such as the subcommands
+  of `git`. Previously they were cut to the first few in alphabetical or
+  documented order, so typing `g` could leave out `git` entirely.
+- History entries used in the current directory are listed first, then the most
+  recent ones, and entries that failed the only time they ran come last in each
+  group. The same order decides which commands and subcommands lead their list.
+  Previously only recency counted, so a mistyped `git stats` could stay above
+  `git status`. `Ctrl-R` still lists the most recent first.
+- A command you ran without arguments is no longer listed as history, because
+  it only repeated the command itself. `Ctrl-R` still finds it.
 - `Space Space` opens fuzzy search only on an empty command line. Inside a
   command, or while indenting a continuation line, two spaces are now ordinary
   text, so `Enter` runs what you typed instead of a search result.
@@ -39,6 +50,32 @@ headings that have no entries for a release.
 
 ### Fixed
 
+- `Space Space` lists results in order of match quality. Previously every
+  command was moved above every history entry, however badly it matched, and
+  `Enter` could run it. Without `fzf`, exact and prefix matches now come first.
+- The selection stays on the row you moved to when slower results arrive or you
+  keep typing. Previously `Tab` could fill a different row.
+- History entries that no longer apply (for example because their files are
+  gone) or that repeat a suggestion no longer push out older entries that do.
+- Importing your Zsh history no longer brings back mistyped commands that were
+  not found, and no longer counts commands twice.
+- Files are listed even when a directory has many subdirectories, and matches
+  are found in directories with thousands of entries. Previously eight
+  subdirectories could hide every file, and `cd` looked at the first 1,024
+  entries only.
+- Commands with a dot in their name, such as `python3.14` and `mkfs.ext4`, are
+  still suggested after you type the dot, and so are their flags.
+- Programs you install or remove appear in or leave the menu within about a
+  second. Previously this took a restart of the daemon.
+- The daemon sleeps until it is needed. Previously it woke about 200 times a
+  second, which used CPU and battery all the time.
+- After an upgrade the new version takes over by itself. Previously the old
+  daemon kept answering until you ran `zsuggestion stop`.
+- Files offered by some Zsh completions no longer appear above flags,
+  subcommands, and directories, and command names from Zsh completion are
+  sorted instead of appearing in random order.
+- `Ctrl-R` and `Space Space` find results for a query that starts with `-`, such
+  as `-rf`. Previously the list stayed empty.
 - Pasting while searching with `Ctrl-R` or `Space Space` adds the text to the
   query. Previously the search closed and each pasted line ran immediately.
 - `Enter`, `Tab`, and `Ctrl-Space` no longer accept a search result left over

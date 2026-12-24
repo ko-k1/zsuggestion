@@ -6,37 +6,38 @@
 pub(super) mod context;
 pub(super) mod segments;
 pub(super) mod tiers;
-
-use anyhow::Result;
+pub(super) mod usage;
 
 use crate::catalog::CommandCatalog;
 use crate::config::{AcceptMode, Settings};
-use crate::persistence::Store;
+use crate::persistence::HistoryCandidate;
 use crate::transport::protocol::{Alias, Candidate, CandidateKind, CandidateSource};
 
 use self::context::{option_context, subcommand_context, value_context};
 use self::segments::next_segment;
 use self::tiers::{aliases, history};
+use self::usage::Usage;
 use super::valid_command_prefix;
 
-/// Tier 1: shell aliases and installed commands.
+/// Tier 1: shell aliases and installed commands, in the order history lists
+/// their latest use.
 ///
-/// Aliases precede commands because an alias shadows any executable of the
-/// same name when the shell runs the line.
-pub fn command_tier(
+/// Unused aliases precede unused commands, and an alias replaces the
+/// executable of the same name because it shadows it when the shell runs the
+/// line.
+pub(crate) fn command_tier(
     buffer: &str,
     aliases: &[Alias],
     commands: &CommandCatalog,
+    usage: &Usage,
     limit: usize,
 ) -> Vec<Candidate> {
-    let mut candidates: Vec<Candidate> = Vec::new();
     if !valid_command_prefix(buffer) {
-        return candidates;
+        return Vec::new();
     }
-    candidates.extend(aliases::alias_candidates(buffer, aliases, limit));
-    let remaining = limit - candidates.len();
+    let mut candidates = aliases::alias_candidates(buffer, aliases);
     let command_candidates: Vec<_> = commands
-        .matching(buffer, remaining)
+        .matching(buffer, limit, |name| usage.rank(name))
         .into_iter()
         .filter(|entry| {
             !candidates
@@ -58,28 +59,29 @@ pub fn command_tier(
         })
         .collect();
     candidates.extend(command_candidates);
+    usage.sort(buffer, &mut candidates);
+    candidates.truncate(limit);
     candidates
 }
 
-/// Tier 2: structured completions (options, subcommands, values).
+/// Tier 2: structured completions (options, subcommands, values): used ones in
+/// history order, then the rest in documented order.
 ///
 /// A leading alias is expanded first so `g c` resolves against `git`, while
 /// displays and insertions stay relative to the buffer the user typed.
-pub fn structured_tier(
+pub(crate) fn structured_tier(
     buffer: &str,
     aliases: &[Alias],
     commands: &CommandCatalog,
+    usage: &Usage,
     limit: usize,
 ) -> (Vec<Candidate>, bool) {
-    let mut candidates: Vec<Candidate> = Vec::new();
     let mut enrichment_pending = false;
-
-    if candidates.len() < limit {
-        let remaining = limit - candidates.len();
-        let expanded = aliases::expand_leading_alias(buffer, aliases);
-        let context = expanded.as_deref().unwrap_or(buffer);
-        let help_candidates = if let Some((command, option, prefix)) = value_context(context) {
-            let values = commands.matching_values(command, option, prefix, remaining);
+    let expanded = aliases::expand_leading_alias(buffer, aliases);
+    let context = expanded.as_deref().unwrap_or(buffer);
+    let mut candidates: Vec<Candidate> =
+        if let Some((command, option, prefix)) = value_context(context) {
+            let values = commands.matching_values(command, option, prefix);
             enrichment_pending = values.pending;
             values
                 .entries
@@ -101,7 +103,7 @@ pub fn structured_tier(
                 })
                 .collect()
         } else if let Some((command, prefix)) = option_context(context) {
-            let options = commands.matching_options(command, prefix, remaining);
+            let options = commands.matching_options(command, prefix);
             enrichment_pending = options.pending;
             options
                 .entries
@@ -118,7 +120,7 @@ pub fn structured_tier(
                 })
                 .collect()
         } else if let Some((command, prefix)) = subcommand_context(context) {
-            let subcommands = commands.matching_subcommands(command, prefix, remaining);
+            let subcommands = commands.matching_subcommands(command, prefix);
             enrichment_pending = subcommands.pending;
             subcommands
                 .entries
@@ -137,8 +139,9 @@ pub fn structured_tier(
         } else {
             Vec::new()
         };
-        candidates.extend(help_candidates.into_iter().take(remaining));
-    }
+    // Rank before the limit applies, so a used row is never cut off.
+    usage.sort(buffer, &mut candidates);
+    candidates.truncate(limit);
 
     (candidates, enrichment_pending)
 }
@@ -175,28 +178,18 @@ fn structured_candidate(
     })
 }
 
-/// Tier 4: recorded history, always last. History receives its own budget so
-/// a full higher tier does not hide it.
-pub fn history_tier(
-    store: &Store,
-    buffer: &str,
-    cwd: &str,
-    limit: usize,
-    settings: &Settings,
-) -> Result<Vec<Candidate>> {
-    let mut candidates = Vec::new();
-    // `history::candidates` already removes duplicate history rows.
-    for mut entry in
-        history::candidates(store, buffer, cwd, limit, settings.history.successful_first)?
-    {
-        entry.accept_text = match settings.completion.accept {
-            AcceptMode::Segment => next_segment(&entry.insert_text),
-            AcceptMode::Full => entry.insert_text.clone(),
-        };
-        candidates.push(entry);
-        if candidates.len() == limit {
-            break;
+/// Tier 4: recorded history, always last. Rows are produced on demand, so the
+/// caller can drop duplicates without running out of history.
+pub(crate) fn history_tier<'a>(
+    recorded: &'a [HistoryCandidate],
+    buffer: &'a str,
+    cwd: &'a str,
+    settings: &'a Settings,
+) -> impl Iterator<Item = Candidate> + 'a {
+    history::candidates(recorded, buffer, cwd).map(|mut entry| {
+        if settings.completion.accept == AcceptMode::Segment {
+            entry.accept_text = next_segment(&entry.insert_text);
         }
-    }
-    Ok(candidates)
+        entry
+    })
 }

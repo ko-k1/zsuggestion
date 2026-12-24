@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
@@ -10,13 +11,19 @@ use super::super::segments::next_segment;
 use super::{aliases, paths};
 use crate::transport::protocol::{Alias, Candidate, CandidateKind, CandidateSource};
 
-const MAX_DIRECTORY_ENTRIES: usize = 1024;
+/// Time allowed for reading one directory, so a huge or slow one delays the
+/// menu only briefly. Local directories with 100,000 entries take less.
+const SCAN_TIME: Duration = Duration::from_millis(200);
+/// Entries read between two looks at the clock.
+const SCAN_STEP: usize = 256;
 
+/// Returns up to `limit` paths that extend `buffer`, directories first.
 pub fn filesystem_candidates(
     buffer: &str,
     cursor_byte: usize,
     cwd: &str,
     aliases: &[Alias],
+    limit: usize,
 ) -> Result<Vec<Candidate>> {
     if cursor_byte != buffer.len() || !buffer.is_char_boundary(cursor_byte) {
         return Ok(Vec::new());
@@ -48,15 +55,10 @@ pub fn filesystem_candidates(
     };
     let show_hidden = name_prefix.starts_with('.');
     let mut matches = Vec::new();
-    let mut scanned = 0usize;
-    for child in children.flatten() {
-        // Directory-only commands reject most entries, so cap the entries
-        // examined rather than only the candidates kept.
-        if directories_only {
-            scanned += 1;
-            if scanned > MAX_DIRECTORY_ENTRIES {
-                break;
-            }
+    let started = Instant::now();
+    for (scanned, child) in children.flatten().enumerate() {
+        if scanned % SCAN_STEP == SCAN_STEP - 1 && started.elapsed() > SCAN_TIME {
+            break;
         }
         let Some(name) = child.file_name().to_str().map(str::to_owned) else {
             continue;
@@ -92,9 +94,6 @@ pub fn filesystem_candidates(
             insert_text.push(' ');
         }
         matches.push((is_directory, executable, name, insert_text, exact_file));
-        if matches.len() >= MAX_DIRECTORY_ENTRIES {
-            break;
-        }
     }
     matches.sort_unstable_by(|left, right| {
         right
@@ -103,6 +102,10 @@ pub fn filesystem_candidates(
             .then_with(|| right.1.cmp(&left.1))
             .then_with(|| left.2.cmp(&right.2))
     });
+    let directories = matches.partition_point(|entry| entry.0);
+    let kept = kept_directories(directories, matches.len() - directories, limit);
+    matches.drain(kept..directories);
+    matches.truncate(limit);
     Ok(matches
         .into_iter()
         .map(
@@ -132,6 +135,12 @@ pub fn filesystem_candidates(
             },
         )
         .collect())
+}
+
+/// Shares `limit` rows between directories and files: neither pushes the other
+/// below half of them, and rows that one leaves unused go to the other.
+fn kept_directories(directories: usize, files: usize, limit: usize) -> usize {
+    directories.min(limit - files.min(limit / 2))
 }
 
 pub(crate) fn explicit_path_token(token: &str) -> bool {
@@ -224,6 +233,45 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn directories_and_files_share_the_rows() {
+        assert_eq!(kept_directories(20, 20, 8), 4);
+        assert_eq!(kept_directories(20, 1, 8), 7);
+        assert_eq!(kept_directories(2, 20, 8), 2);
+        assert_eq!(kept_directories(20, 0, 8), 8);
+        assert_eq!(kept_directories(3, 3, 1), 1);
+        assert_eq!(kept_directories(3, 3, 0), 0);
+
+        let directory = tempdir().unwrap();
+        for index in 0..9 {
+            fs::create_dir(directory.path().join(format!("dir{index}"))).unwrap();
+        }
+        fs::write(directory.path().join("notes"), "file").unwrap();
+        let cwd = directory.path().to_str().unwrap();
+        let displays: Vec<_> = filesystem_candidates("cat ", 4, cwd, &[], 4)
+            .unwrap()
+            .into_iter()
+            .map(|candidate| candidate.display)
+            .collect();
+        assert_eq!(
+            displays,
+            ["cat dir0/", "cat dir1/", "cat dir2/", "cat notes"]
+        );
+    }
+
+    #[test]
+    fn finds_directories_among_thousands_of_files() {
+        let directory = tempdir().unwrap();
+        for index in 0..3000 {
+            fs::write(directory.path().join(format!("file{index}")), "").unwrap();
+        }
+        fs::create_dir(directory.path().join("zzz")).unwrap();
+        let cwd = directory.path().to_str().unwrap();
+        let candidates = filesystem_candidates("cd z", 4, cwd, &[], 8).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].display, "cd zzz/");
+    }
+
+    #[test]
     fn completes_filesystem_entries_at_argument_positions() {
         let directory = tempdir().unwrap();
         fs::create_dir(directory.path().join("alpha-dir")).unwrap();
@@ -241,6 +289,7 @@ mod tests {
             buffer.len(),
             directory.path().to_str().unwrap(),
             &[],
+            usize::MAX,
         )
         .unwrap();
         assert_eq!(candidates[0].display, "scp -r alpha-dir/");
@@ -265,22 +314,33 @@ mod tests {
             nested.len(),
             directory.path().to_str().unwrap(),
             &[],
+            usize::MAX,
         )
         .unwrap();
         assert_eq!(candidates[0].display, "scp -r space\\ dir/child");
 
         let exact = "scp -r alpha-file";
-        let candidates =
-            filesystem_candidates(exact, exact.len(), directory.path().to_str().unwrap(), &[])
-                .unwrap();
+        let candidates = filesystem_candidates(
+            exact,
+            exact.len(),
+            directory.path().to_str().unwrap(),
+            &[],
+            usize::MAX,
+        )
+        .unwrap();
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].display, exact);
         assert_eq!(candidates[0].accept_text, " ");
 
         let blank = "scp -r ";
-        let candidates =
-            filesystem_candidates(blank, blank.len(), directory.path().to_str().unwrap(), &[])
-                .unwrap();
+        let candidates = filesystem_candidates(
+            blank,
+            blank.len(),
+            directory.path().to_str().unwrap(),
+            &[],
+            usize::MAX,
+        )
+        .unwrap();
         assert!(
             candidates
                 .iter()
@@ -304,6 +364,7 @@ mod tests {
             buffer.len(),
             directory.path().to_str().unwrap(),
             &[],
+            usize::MAX,
         )
         .unwrap();
         assert!(
@@ -312,9 +373,15 @@ mod tests {
                 .any(|candidate| candidate.display == "command visible")
         );
         assert!(
-            filesystem_candidates("com", 3, directory.path().to_str().unwrap(), &[])
-                .unwrap()
-                .is_empty()
+            filesystem_candidates(
+                "com",
+                3,
+                directory.path().to_str().unwrap(),
+                &[],
+                usize::MAX
+            )
+            .unwrap()
+            .is_empty()
         );
     }
 
@@ -338,7 +405,8 @@ mod tests {
             "pushd ",
             "chdir ",
         ] {
-            let candidates = filesystem_candidates(buffer, buffer.len(), cwd, &[]).unwrap();
+            let candidates =
+                filesystem_candidates(buffer, buffer.len(), cwd, &[], usize::MAX).unwrap();
             assert!(
                 candidates
                     .iter()
@@ -347,14 +415,14 @@ mod tests {
             );
         }
 
-        let candidates = filesystem_candidates("cd ", 3, cwd, &[]).unwrap();
+        let candidates = filesystem_candidates("cd ", 3, cwd, &[], usize::MAX).unwrap();
         let displays: Vec<_> = candidates
             .iter()
             .map(|candidate| candidate.display.as_str())
             .collect();
         assert_eq!(displays, ["cd subdir/"]);
 
-        let candidates = filesystem_candidates("cd subdir/", 10, cwd, &[]).unwrap();
+        let candidates = filesystem_candidates("cd subdir/", 10, cwd, &[], usize::MAX).unwrap();
         let displays: Vec<_> = candidates
             .iter()
             .map(|candidate| candidate.display.as_str())
@@ -362,19 +430,19 @@ mod tests {
         assert_eq!(displays, ["cd subdir/nested/"]);
 
         assert!(
-            filesystem_candidates("cd notes", 8, cwd, &[])
+            filesystem_candidates("cd notes", 8, cwd, &[], usize::MAX)
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            filesystem_candidates("cd subdir/f", 11, cwd, &[])
+            filesystem_candidates("cd subdir/f", 11, cwd, &[], usize::MAX)
                 .unwrap()
                 .is_empty()
         );
 
         for buffer in ["popd ", "dirs ", "popd +"] {
             assert!(
-                filesystem_candidates(buffer, buffer.len(), cwd, &[])
+                filesystem_candidates(buffer, buffer.len(), cwd, &[], usize::MAX)
                     .unwrap()
                     .is_empty(),
                 "{buffer}"
@@ -393,7 +461,7 @@ mod tests {
             name: "c".to_owned(),
             value: "cd".to_owned(),
         };
-        let candidates = filesystem_candidates("c ", 2, cwd, &[alias]).unwrap();
+        let candidates = filesystem_candidates("c ", 2, cwd, &[alias], usize::MAX).unwrap();
         let displays: Vec<_> = candidates
             .iter()
             .map(|candidate| candidate.display.as_str())
@@ -419,7 +487,7 @@ mod tests {
         }
         fs::write(directory.path().join("build/app"), "file").unwrap();
 
-        let candidates = filesystem_candidates("./", 2, cwd, &[]).unwrap();
+        let candidates = filesystem_candidates("./", 2, cwd, &[], usize::MAX).unwrap();
         let displays: Vec<_> = candidates.iter().map(|c| c.display.as_str()).collect();
         assert_eq!(displays, ["./build/", "./run.sh", "./notes.txt"]);
         assert_eq!(candidates[0].kind, CandidateKind::Directory);
@@ -427,21 +495,22 @@ mod tests {
         assert_eq!(candidates[1].description, "Executable");
         assert_eq!(candidates[2].description, "File");
 
-        let candidates = filesystem_candidates("./r", 3, cwd, &[]).unwrap();
+        let candidates = filesystem_candidates("./r", 3, cwd, &[], usize::MAX).unwrap();
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].display, "./run.sh");
 
-        let candidates = filesystem_candidates("./build/", 8, cwd, &[]).unwrap();
+        let candidates = filesystem_candidates("./build/", 8, cwd, &[], usize::MAX).unwrap();
         assert_eq!(candidates[0].display, "./build/app");
 
         let nested = directory.path().join("build");
-        let candidates = filesystem_candidates("../", 3, nested.to_str().unwrap(), &[]).unwrap();
+        let candidates =
+            filesystem_candidates("../", 3, nested.to_str().unwrap(), &[], usize::MAX).unwrap();
         assert!(candidates.iter().any(|c| c.display == "../run.sh"));
 
         // Bare words and `.`/`..` alone stay command or history territory.
         for buffer in ["run", ".", "..", "build/"] {
             assert!(
-                filesystem_candidates(buffer, buffer.len(), cwd, &[])
+                filesystem_candidates(buffer, buffer.len(), cwd, &[], usize::MAX)
                     .unwrap()
                     .is_empty(),
                 "{buffer}"
@@ -457,7 +526,8 @@ mod tests {
         fs::write(directory.path().join("notes.md"), "file").unwrap();
 
         for buffer in ["cd .. && ls ", "ls .. && cd ", "FOO=1 cd "] {
-            let candidates = filesystem_candidates(buffer, buffer.len(), cwd, &[]).unwrap();
+            let candidates =
+                filesystem_candidates(buffer, buffer.len(), cwd, &[], usize::MAX).unwrap();
             assert!(
                 candidates
                     .iter()

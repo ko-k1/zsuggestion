@@ -14,9 +14,9 @@ The current slice includes:
 - Shared auto-started daemon with a versioned JSON protocol over an
   owner-private Unix socket.
 - SQLite WAL history shared by all shells on a host, with change-detected Zsh
-  history import and recency-first ranking.
-- Cached `PATH` command inventory, shell builtins, semantic command icons, and
-  authored descriptions for common tools.
+  history import, ranked by directory and recency.
+- Cached `PATH` command inventory that follows installs and removals, shell
+  builtins, semantic command icons, and authored descriptions for common tools.
 - Lazy command-description enrichment from exact man pages and, on macOS,
   sandboxed `--help` output, with persistent caching keyed by executable
   identity.
@@ -36,7 +36,7 @@ The current slice includes:
 ## Verified
 
 - `cargo fmt --all -- --check`, `cargo clippy`, and `cargo test` pass
-  (97 library tests and 12 ZLE integration tests; the integration binary exits
+  (128 library tests and 23 ZLE integration tests; the integration binary exits
   early when tmux or zsh is unavailable).
 - `zsh -n` passes on the shell integration.
 - `cargo package` passes and includes the documentation set.
