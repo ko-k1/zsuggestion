@@ -60,7 +60,9 @@ Providers are queried in strict order:
    word.
 2. Parsed and cached root-command options, subcommands, and values for the
    current command context.
-3. Bounded local filesystem matches at argument positions. For simple command
+3. Local filesystem matches at argument positions, bounded by the time spent
+   reading the directory. Directories precede files, and each keeps at least
+   half of the row budget when both have enough matches. For simple command
    lines, commands whose operands must be directories (`cd`, `pushd`, `mkdir`,
    `rmdir`) receive directories only, and commands that take no paths (`popd`,
    `dirs`) receive none. Compound commands, assignments, and wrappers fall

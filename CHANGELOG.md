@@ -59,6 +59,10 @@ headings that have no entries for a release.
   gone) or that repeat a suggestion no longer push out older entries that do.
 - Importing your Zsh history no longer brings back mistyped commands that were
   not found, and no longer counts commands twice.
+- Files are listed even when a directory has many subdirectories, and matches
+  are found in directories with thousands of entries. Previously eight
+  subdirectories could hide every file, and `cd` looked at the first 1,024
+  entries only.
 - Files offered by some Zsh completions no longer appear above flags,
   subcommands, and directories, and command names from Zsh completion are
   sorted instead of appearing in random order.

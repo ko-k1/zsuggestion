@@ -90,8 +90,7 @@ pub fn complete(
     response.enrichment_pending = pending;
 
     // Tier 3: bounded filesystem matches.
-    let mut paths = filesystem::filesystem_candidates(buffer, cursor_byte, cwd, aliases)?;
-    paths.truncate(limit);
+    let paths = filesystem::filesystem_candidates(buffer, cursor_byte, cwd, aliases, limit)?;
 
     // Tier 4: recorded history, always last. A history row that duplicates a
     // regular suggestion is dropped so the regular row overrides it.
