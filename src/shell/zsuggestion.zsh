@@ -604,9 +604,9 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     (( title_width + description_width < min_text_width )) &&
       title_width=$(( min_text_width - description_width ))
     box_width=$(( title_width + description_width + 4 + gap_width + has_scrollbar ))
-    # A hairline at the far edge of its column: easy to overlook, and apart from
-    # the background of the selected row next to it.
-    local thumb="▕"
+    # Half a column wide, so it stays apart from the background of the selected
+    # row next to it.
+    local thumb="▐"
     (( _ZSUGGESTION_UTF8_UI )) || thumb="|"
     local thumb_size=0 thumb_pos=0
     if (( has_scrollbar )); then

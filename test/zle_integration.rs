@@ -996,7 +996,7 @@ fn menu_shows_only_rows() {
     let listed = rows();
     assert_eq!(listed.len(), 6, "{listed:?}");
     assert!(
-        listed[0].starts_with("› task-001 ") && listed[0].ends_with(" ▕"),
+        listed[0].starts_with("› task-001 ") && listed[0].ends_with(" ▐"),
         "{listed:?}"
     );
     assert_eq!(listed[1..3], ["› task-002", "› task-003"]);
