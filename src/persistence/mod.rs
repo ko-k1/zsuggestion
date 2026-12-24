@@ -29,6 +29,17 @@ pub struct HistoryCandidate {
     pub uses: usize,
 }
 
+/// How often a command ran. Zsh also writes the lines zsuggestion records to
+/// its history file, so an imported line and a recorded one can be the same
+/// run. Only recorded lines have an exit code.
+const USES: &str = "MAX(COUNT(exit_code), COUNT(*) - COUNT(exit_code))";
+
+/// Rejects commands that only ever failed as not found (127) or not executable
+/// (126). Imported lines have no exit code, so they are trusted only when the
+/// command was never recorded; otherwise an import would bring typos back.
+const WAS_FOUND: &str = "(COUNT(exit_code) = 0
+    OR SUM(CASE WHEN exit_code NOT IN (126, 127) THEN 1 ELSE 0 END) > 0)";
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let connection = Connection::open(path)
@@ -118,27 +129,25 @@ impl Store {
     ) -> Result<Vec<HistoryCandidate>> {
         let pattern = format!("{}%", escape_like(prefix));
         let success_order = i64::from(successful_first);
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare(&format!(
             "SELECT
                 command,
                 MAX(CASE WHEN cwd = ?2 THEN 1 ELSE 0 END) AS same_cwd,
                 SUM(CASE WHEN exit_code = 0 THEN 1 ELSE 0 END) AS successes,
                 MAX(observed_at_ms) AS latest,
-                COUNT(*) AS uses
+                {USES} AS uses
              FROM command_events
              WHERE command LIKE ?1 ESCAPE '\\' AND command <> ?3
-              GROUP BY command
-             -- Drop commands that only ever failed as not found (127) or not
-             -- executable (126); imported events have NULL exit codes and stay.
-             HAVING SUM(CASE WHEN exit_code IN (126, 127) THEN 0 ELSE 1 END) > 0
-              ORDER BY
+             GROUP BY command
+             HAVING {WAS_FOUND}
+             ORDER BY
                 latest DESC,
                 same_cwd DESC,
                 CASE WHEN ?5 = 1 AND successes > 0 THEN 1 ELSE 0 END DESC,
                 uses DESC,
                 command ASC
              LIMIT ?4",
-        )?;
+        ))?;
         let rows = statement.query_map(
             params![pattern, cwd, prefix, limit as i64, success_order],
             |row| {
@@ -160,28 +169,24 @@ impl Store {
         successful_first: bool,
     ) -> Result<Vec<HistoryCandidate>> {
         let success_order = i64::from(successful_first);
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare(&format!(
             "SELECT
                 command,
                 MAX(CASE WHEN cwd = ?1 THEN 1 ELSE 0 END) AS same_cwd,
                 SUM(CASE WHEN exit_code = 0 THEN 1 ELSE 0 END) AS successes,
                 MAX(observed_at_ms) AS latest,
-                COUNT(*) AS uses
+                {USES} AS uses
              FROM command_events
-              GROUP BY command
-             -- Keep fuzzy history consistent with exact-prefix history:
-             -- never suggest a command that only ever failed as not found
-             -- (127) or not executable (126). Imported events have NULL exit
-             -- codes and stay.
-             HAVING SUM(CASE WHEN exit_code IN (126, 127) THEN 0 ELSE 1 END) > 0
-              ORDER BY
+             GROUP BY command
+             HAVING {WAS_FOUND}
+             ORDER BY
                 latest DESC,
                 same_cwd DESC,
                 CASE WHEN ?3 = 1 AND successes > 0 THEN 1 ELSE 0 END DESC,
                 uses DESC,
                 command ASC
              LIMIT ?2",
-        )?;
+        ))?;
         let rows = statement.query_map(params![cwd, limit as i64, success_order], |row| {
             Ok(HistoryCandidate {
                 command: row.get(0)?,
@@ -514,6 +519,38 @@ mod tests {
                 .map(|candidate| candidate.command)
                 .collect::<Vec<_>>(),
             vec!["cargo check", "cargo test"]
+        );
+    }
+
+    #[test]
+    fn imports_neither_revive_typos_nor_count_a_run_twice() {
+        let directory = tempdir().unwrap();
+        let history = directory.path().join("history");
+        fs::write(&history, "gti status\ngit status\ngit log\ngit log\n").unwrap();
+        let mut store = Store::in_memory().unwrap();
+        let now = 1_700_000_000_000;
+        store
+            .record("gti status", "/repo", 127, now, "one", true)
+            .unwrap();
+        store
+            .record("git status", "/repo", 0, now + 1, "one", true)
+            .unwrap();
+        store.import_zsh_history(&history, true).unwrap();
+
+        let uses = |candidates: Vec<HistoryCandidate>| -> Vec<_> {
+            candidates
+                .into_iter()
+                .map(|candidate| (candidate.command, candidate.uses))
+                .collect()
+        };
+        let expected = [("git status".to_owned(), 1), ("git log".to_owned(), 2)];
+        assert_eq!(
+            uses(store.history_inventory("/repo", 10, true).unwrap()),
+            expected
+        );
+        assert_eq!(
+            uses(store.history_candidates("g", "/repo", 10, true).unwrap()),
+            expected
         );
     }
 

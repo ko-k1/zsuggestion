@@ -52,6 +52,8 @@ headings that have no entries for a release.
   keep typing. Previously `Tab` could fill a different row.
 - History entries that no longer apply (for example because their files are
   gone) or that repeat a suggestion no longer push out older entries that do.
+- Importing your Zsh history no longer brings back mistyped commands that were
+  not found, and no longer counts commands twice.
 - Files offered by some Zsh completions no longer appear above flags,
   subcommands, and directories, and command names from Zsh completion are
   sorted instead of appearing in random order.
