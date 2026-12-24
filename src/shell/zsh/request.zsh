@@ -111,6 +111,8 @@ _zsuggestion_menu_send_request() {
   [[ -n "$buffer" ]] || (( _ZSUGGESTION_FUZZY_ACTIVE )) || return 0
 
   _zsuggestion_menu_cancel_query
+  # A native capture in flight is for the same line, so it stays valid.
+  _ZSUGGESTION_NATIVE_INFLIGHT_GENERATION=$_ZSUGGESTION_MENU_GENERATION
   _ZSUGGESTION_MENU_INFLIGHT_BUFFER="$buffer"
   _ZSUGGESTION_MENU_INFLIGHT_CURSOR=$cursor
   _ZSUGGESTION_MENU_INFLIGHT_GENERATION=$_ZSUGGESTION_MENU_GENERATION

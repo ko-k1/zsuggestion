@@ -100,6 +100,8 @@ headings that have no entries for a release.
 - The subcommands, flags, and values you used most recently lead a long list from
   Zsh completion also when the daemon answers slowly. Previously they could be
   missing on a busy machine.
+- Results of slow Zsh completion appear also while descriptions are still being
+  loaded. Previously they could be dropped until you typed another key.
 - History no longer stays hidden until slow Zsh completion finishes when the
   history lookup itself takes longer than about 300 ms.
 - Subcommands, flags, and values from Zsh completion (for example branches and

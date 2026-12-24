@@ -392,6 +392,19 @@ fn history_that_arrives_late_is_not_withheld() {
 }
 
 #[test]
+fn slow_native_rows_survive_a_refresh() {
+    let session = ZleSession::new();
+    // The daemon still looks for descriptions, so the frontend keeps asking it
+    // during the 1.2 s that Zsh completion takes.
+    session.wrap_zsuggestion("[ \"$1\" = complete ] && { printf 'true\\0\\0'; exit; }");
+
+    session.send_keys_literal("zsuggestion-slow-fixture slow");
+    session.wait_for_pane_contains("= slow-value");
+
+    session.clear_line();
+}
+
+#[test]
 fn long_command_rows_preserve_suffixes() {
     let session = ZleSession::new();
     let command = "zsuggestion-command-with-a-very-long-name";
