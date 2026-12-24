@@ -45,12 +45,16 @@ As you type, a menu appears and highlights the best suggestion:
 | `Enter` | Run your command as usual |
 
 Commands, flags, subcommands, values, files, and directories share the regular
-suggestion list, with commands listed first. Your command history is a separate
-list that never mixes with it: the footer shows how many entries it has, and
-`Down` past the last suggestion opens it, with each entry shown as a whole
-command. It opens by itself only when there is nothing else to suggest. For
-simple command lines, commands that only accept directories, such as `cd`, only
-show directory candidates. You never need completion scripts for each tool.
+suggestion list. Commands come first, then flags, subcommands, and values, then
+directories and files. Commands you used recently lead the list, and so do the
+flags and subcommands that zsuggestion reads from a program's documentation.
+Your command history is a separate list that never mixes with it or repeats it,
+so a command you ran without arguments is listed only as a command. The footer
+shows how many history entries there are, and `Down` past the last suggestion
+opens them, with each entry shown as a whole command. History opens by itself
+only when there is nothing else to suggest. For simple command lines, commands
+that only accept directories, such as `cd`, only show directory candidates. You
+never need completion scripts for each tool.
 
 `Ctrl-R` replaces the shell's history search with the same menu: the line you
 have typed becomes the query, `Tab` puts the selected command on the line for

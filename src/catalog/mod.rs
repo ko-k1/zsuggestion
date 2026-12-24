@@ -167,11 +167,27 @@ impl Default for CommandCatalog {
 }
 
 impl CommandCatalog {
-    pub fn matching(&self, prefix: &str, limit: usize) -> Vec<CommandMatch> {
-        let mut state = self.state.lock().expect("command state lock poisoned");
-        self.entries
+    /// Returns the commands whose names start with `prefix`: an exact match
+    /// first, then by `rank` (lower is better), then by name.
+    ///
+    /// Ranking happens before `limit` applies, and only returned commands are
+    /// queued for enrichment.
+    pub fn matching(
+        &self,
+        prefix: &str,
+        limit: usize,
+        rank: impl Fn(&str) -> usize,
+    ) -> Vec<CommandMatch> {
+        let mut matches: Vec<_> = self
+            .entries
             .iter()
             .filter(|entry| entry.name.starts_with(prefix))
+            .collect();
+        matches.sort_by_cached_key(|entry| (entry.name != prefix, rank(&entry.name)));
+
+        let mut state = self.state.lock().expect("command state lock poisoned");
+        matches
+            .into_iter()
             .take(limit)
             .map(|entry| {
                 let job = self.jobs.get(&entry.name);
@@ -197,7 +213,7 @@ impl CommandCatalog {
             .collect()
     }
 
-    pub fn matching_options(&self, command: &str, prefix: &str, limit: usize) -> OptionMatches {
+    pub fn matching_options(&self, command: &str, prefix: &str) -> OptionMatches {
         let Some(job) = self.jobs.get(command) else {
             return OptionMatches {
                 entries: Vec::new(),
@@ -212,18 +228,12 @@ impl CommandCatalog {
             .into_iter()
             .flatten()
             .filter(|option| option.spelling.starts_with(prefix))
-            .take(limit)
             .cloned()
             .collect();
         OptionMatches { entries, pending }
     }
 
-    pub fn matching_subcommands(
-        &self,
-        command: &str,
-        prefix: &str,
-        limit: usize,
-    ) -> SubcommandMatches {
+    pub fn matching_subcommands(&self, command: &str, prefix: &str) -> SubcommandMatches {
         let Some(job) = self.jobs.get(command) else {
             return SubcommandMatches {
                 entries: Vec::new(),
@@ -238,19 +248,12 @@ impl CommandCatalog {
             .into_iter()
             .flatten()
             .filter(|subcommand| subcommand.name.starts_with(prefix))
-            .take(limit)
             .cloned()
             .collect();
         SubcommandMatches { entries, pending }
     }
 
-    pub fn matching_values(
-        &self,
-        command: &str,
-        option: &str,
-        prefix: &str,
-        limit: usize,
-    ) -> ValueMatches {
+    pub fn matching_values(&self, command: &str, option: &str, prefix: &str) -> ValueMatches {
         let Some(job) = self.jobs.get(command) else {
             return ValueMatches {
                 entries: Vec::new(),
@@ -268,7 +271,6 @@ impl CommandCatalog {
             .into_iter()
             .flat_map(|values| &values.values)
             .filter(|value| value.value.starts_with(prefix))
-            .take(limit)
             .cloned()
             .collect();
         ValueMatches { entries, pending }
@@ -429,11 +431,27 @@ mod tests {
         ]);
 
         let names: Vec<_> = catalog
-            .matching("a", 10)
+            .matching("a", 10, |_| 0)
             .into_iter()
             .map(|entry| entry.name)
             .collect();
         assert_eq!(names, ["arch", "atlas"]);
+    }
+
+    #[test]
+    fn ranks_matches_before_applying_the_limit() {
+        let catalog =
+            CommandCatalog::from_entries(["g", "g++", "gawk", "git"].map(|name| CommandEntry {
+                name: name.to_owned(),
+                description: String::new(),
+            }));
+
+        let names: Vec<_> = catalog
+            .matching("g", 2, |name| usize::from(name != "git"))
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(names, ["g", "git"]);
     }
 
     #[test]
@@ -521,7 +539,7 @@ mod tests {
         };
 
         assert_eq!(
-            catalog.matching("cargo", 1)[0].description,
+            catalog.matching("cargo", 1, |_| 0)[0].description,
             "Rust package manager and build tool"
         );
     }
@@ -553,16 +571,11 @@ mod tests {
             ..CommandCatalog::default()
         };
 
-        let matches = catalog.matching_options("tool", "--", 1);
+        let matches = catalog.matching_options("tool", "--");
         assert_eq!(matches.entries[0].spelling, "--all");
         assert!(!matches.pending);
-        assert!(
-            catalog
-                .matching_options("unknown", "-", 10)
-                .entries
-                .is_empty()
-        );
-        assert!(!catalog.matching_options("unknown", "-", 10).pending);
+        assert!(catalog.matching_options("unknown", "-").entries.is_empty());
+        assert!(!catalog.matching_options("unknown", "-").pending);
     }
 
     #[test]
@@ -576,7 +589,7 @@ mod tests {
         };
         let started = Instant::now();
 
-        let matches = catalog.matching_options("tool", "--", 10);
+        let matches = catalog.matching_options("tool", "--");
 
         assert!(matches.entries.is_empty());
         assert!(matches.pending);

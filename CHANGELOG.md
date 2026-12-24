@@ -30,6 +30,12 @@ headings that have no entries for a release.
   entries match, `Down` past the last suggestion opens them, and each is shown
   as a whole command. History opens by itself only when nothing else matches,
   and no longer flashes up before flags and subcommands arrive.
+- Commands and aliases you used most recently are listed first, and so are
+  flags and subcommands known from a program's documentation. Previously they
+  were cut to the first few in alphabetical or documented order, so typing `g`
+  could leave out `git` entirely.
+- A command you ran without arguments is no longer listed as history, because
+  it only repeated the command itself. `Ctrl-R` still finds it.
 - `Space Space` opens fuzzy search only on an empty command line. Inside a
   command, or while indenting a continuation line, two spaces are now ordinary
   text, so `Enter` runs what you typed instead of a search result.
@@ -39,6 +45,8 @@ headings that have no entries for a release.
 
 ### Fixed
 
+- History entries that no longer apply (for example because their files are
+  gone) or that repeat a suggestion no longer push out older entries that do.
 - Pasting while searching with `Ctrl-R` or `Space Space` adds the text to the
   query. Previously the search closed and each pasted line ran immediately.
 - `Enter`, `Tab`, and `Ctrl-Space` no longer accept a search result left over

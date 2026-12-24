@@ -77,7 +77,7 @@ pub fn fuzzy(
         let mut candidate = pool[index].clone();
         if candidate.source == CandidateSource::Command
             && let Some(command) = commands
-                .matching(&candidate.display, 1)
+                .matching(&candidate.display, 1, |_| 0)
                 .into_iter()
                 .find(|command| command.name == candidate.display)
         {

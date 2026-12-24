@@ -16,10 +16,11 @@ use crate::config::Settings;
 use crate::persistence::Store;
 use crate::transport::protocol::{Alias, CompletionResponse};
 
-pub use completion::{command_tier, history_tier, structured_tier};
 pub use fuzzy::fuzzy;
 
 use completion::tiers::{aliases, filesystem, paths};
+use completion::usage::Usage;
+use completion::{command_tier, history_tier, structured_tier};
 
 // Shared with the shell frontend so both sides agree on path duplicates.
 pub(crate) use completion::tiers::paths::path_operand_commands;
@@ -28,6 +29,9 @@ pub(crate) use completion::tiers::paths::path_operand_commands;
 pub(crate) use completion::tiers::paths::has_unquoted_syntax;
 
 const MAX_BUFFER_BYTES: usize = 64 * 1024;
+/// Most recent recorded lines considered for one completion. Most of them may
+/// be rejected (missing paths, duplicates) before the history list is full.
+const HISTORY_WINDOW: usize = 1024;
 
 #[allow(clippy::too_many_arguments)]
 pub fn complete(
@@ -67,17 +71,22 @@ pub fn complete(
     // full higher tier never hides every directory, file, or history entry;
     // the frontend menu scrolls.
     let mut response = CompletionResponse::empty(cursor_byte);
+    let recorded = store.history_candidates(
+        buffer,
+        cwd,
+        HISTORY_WINDOW,
+        settings.history.successful_first,
+    )?;
+    let usage = Usage::at_cursor(buffer, &recorded);
 
     // Tier 1: shell aliases and installed commands — highest confidence.
-    // Aliases precede commands because an alias shadows any executable of the
-    // same name when the shell runs the line.
-    let commands_found = command_tier(buffer, aliases, commands, limit);
+    let commands_found = command_tier(buffer, aliases, commands, &usage, limit);
 
     // Tier 2: structured completions (options, subcommands, values) for the
     // current command context. A leading alias is expanded first so `g c`
     // resolves against `git`, while displays and insertions stay relative to
     // the buffer the user typed.
-    let (structured, pending) = structured_tier(buffer, aliases, commands, limit);
+    let (structured, pending) = structured_tier(buffer, aliases, commands, &usage, limit);
     response.enrichment_pending = pending;
 
     // Tier 3: bounded filesystem matches.
@@ -86,7 +95,6 @@ pub fn complete(
 
     // Tier 4: recorded history, always last. A history row that duplicates a
     // regular suggestion is dropped so the regular row overrides it.
-    let history = history_tier(store, buffer, cwd, limit, settings)?;
     let expanded = aliases::expand_leading_alias(buffer, aliases);
     let path_operands = paths::classification_command(expanded.as_deref().unwrap_or(buffer))
         .is_some_and(paths::takes_path_operands);
@@ -108,21 +116,17 @@ pub fn complete(
     };
     let mut seen = std::collections::HashSet::new();
     let mut history_keys = std::collections::HashSet::new();
-    for candidate in commands_found
-        .into_iter()
-        .chain(structured.into_iter().take(limit))
-        .chain(paths)
-    {
+    for candidate in commands_found.into_iter().chain(structured).chain(paths) {
         if seen.insert(candidate.display.clone()) {
             history_keys.insert(history_key(&candidate.display));
             response.candidates.push(candidate);
         }
     }
-    for candidate in history {
-        if history_keys.insert(history_key(&candidate.display)) {
-            response.candidates.push(candidate);
-        }
-    }
+    response.candidates.extend(
+        history_tier(&recorded, buffer, cwd, settings)
+            .filter(|candidate| history_keys.insert(history_key(&candidate.display)))
+            .take(limit),
+    );
 
     Ok(response)
 }
@@ -537,11 +541,172 @@ mod tests {
         )
         .unwrap();
 
+        // The recorded command moves its own row up instead of adding one.
         assert_eq!(completion.candidates.len(), 2);
-        assert_eq!(completion.candidates[0].display, "atlantis");
+        assert_eq!(completion.candidates[0].display, "atlas");
         assert_eq!(completion.candidates[0].source, CandidateSource::Command);
-        assert_eq!(completion.candidates[1].display, "atlas");
+        assert_eq!(completion.candidates[1].display, "atlantis");
         assert_eq!(completion.candidates[1].source, CandidateSource::Command);
+    }
+
+    /// Completes `buffer` with a budget of `limit` rows per tier.
+    fn rows(
+        store: &Store,
+        commands: &CommandCatalog,
+        buffer: &str,
+        cwd: &str,
+        limit: usize,
+        aliases: &[Alias],
+    ) -> Vec<(String, CandidateKind)> {
+        complete(
+            store,
+            commands,
+            buffer,
+            buffer.len(),
+            cwd,
+            Some(limit),
+            aliases,
+            &Settings::default(),
+        )
+        .unwrap()
+        .candidates
+        .into_iter()
+        .map(|candidate| (candidate.display, candidate.kind))
+        .collect()
+    }
+
+    fn row(display: &str, kind: CandidateKind) -> (String, CandidateKind) {
+        (display.to_owned(), kind)
+    }
+
+    #[test]
+    fn used_commands_precede_unused_ones_and_never_repeat_as_history() {
+        let store = Store::in_memory().unwrap();
+        for (at, command) in [
+            (1, "gh pr list"),
+            (2, "git"),
+            (3, "git status"),
+            (4, "gitk"),
+        ] {
+            store.record(command, "/repo", 0, at, "test", true).unwrap();
+        }
+        let commands =
+            CommandCatalog::from_entries(["g++", "gawk", "gcc", "gh", "git", "gitk"].map(|name| {
+                CommandEntry {
+                    name: name.to_owned(),
+                    description: String::new(),
+                }
+            }));
+        use CandidateKind::{Command, History};
+
+        // `gh` does not fit, but it is still no history row.
+        assert_eq!(
+            rows(&store, &commands, "g", "/repo", 2, &[]),
+            [
+                row("gitk", Command),
+                row("git", Command),
+                row("git status", History),
+                row("gh pr list", History),
+            ]
+        );
+        // What was typed in full stays first, and unused aliases do not hide
+        // the commands in use.
+        assert_eq!(
+            rows(&store, &commands, "git", "/repo", 1, &[])[0],
+            row("git", Command)
+        );
+        let aliases = ["ga", "gb", "gc"].map(|name| Alias {
+            name: name.to_owned(),
+            value: "true".to_owned(),
+        });
+        assert_eq!(
+            rows(&store, &commands, "g", "/repo", 4, &aliases)[..4],
+            [
+                row("gitk", Command),
+                row("git", Command),
+                row("gh", Command),
+                row("ga", Command),
+            ]
+        );
+    }
+
+    #[test]
+    fn used_subcommands_and_options_precede_unused_ones() {
+        let store = Store::in_memory().unwrap();
+        for (at, command) in [
+            (1, "tool status"),
+            (2, "tool push --now"),
+            (3, "tool --quiet x"),
+        ] {
+            store.record(command, "/repo", 0, at, "test", true).unwrap();
+        }
+        let commands = CommandCatalog::from_structured(
+            "tool",
+            ["--all", "--force", "--quiet"]
+                .map(|spelling| OptionMatch {
+                    spelling: spelling.to_owned(),
+                    description: String::new(),
+                })
+                .to_vec(),
+            ["add", "branch", "push", "status"]
+                .map(|name| SubcommandMatch {
+                    name: name.to_owned(),
+                    description: String::new(),
+                })
+                .to_vec(),
+            Vec::new(),
+        );
+        use CandidateKind::{History, Option, Subcommand};
+
+        assert_eq!(
+            rows(&store, &commands, "tool ", "/missing", 3, &[]),
+            [
+                row("tool push", Subcommand),
+                row("tool status", Subcommand),
+                row("tool add", Subcommand),
+                row("tool --quiet x", History),
+                row("tool push --now", History),
+            ]
+        );
+        assert_eq!(
+            rows(&store, &commands, "tool -", "/missing", 2, &[]),
+            [
+                row("tool --quiet", Option),
+                row("tool --all", Option),
+                row("tool --quiet x", History),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejected_history_does_not_hide_older_history() {
+        let store = Store::in_memory().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let cwd = directory.path().to_str().unwrap();
+        std::fs::write(directory.path().join("notes.md"), "").unwrap();
+        store
+            .record("cat notes.md -n", cwd, 0, 1, "test", true)
+            .unwrap();
+        for index in 0..100 {
+            store
+                .record(
+                    &format!("cat gone-{index}"),
+                    cwd,
+                    0,
+                    10 + index,
+                    "test",
+                    true,
+                )
+                .unwrap();
+        }
+
+        assert_eq!(
+            rows(&store, &CommandCatalog::default(), "cat ", cwd, 2, &[]),
+            [
+                row("cat notes.md", CandidateKind::File),
+                row("cat notes.md -n", CandidateKind::History),
+            ]
+        );
     }
 
     #[test]
