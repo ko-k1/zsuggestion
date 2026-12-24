@@ -25,6 +25,8 @@ headings that have no entries for a release.
 
 ### Changed
 
+- The selected row no longer has a vertical bar on its left; its background
+  color marks it. Rows are one column narrower.
 - Command history is now a separate list in the completion menu instead of rows
   below commands, flags, and subcommands. The footer shows how many history
   entries match, `Down` past the last suggestion opens them, and each is shown
