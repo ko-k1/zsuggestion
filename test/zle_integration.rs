@@ -990,7 +990,7 @@ fn menu_shows_only_rows() {
     assert_eq!(rows(), ["· filesystem-alpha", "· filesystem-beta"]);
     session.clear_line();
 
-    // More rows than fit get a scrollbar: a thumb on a rail.
+    // More rows than fit get a scrollbar thumb.
     session.send_keys_literal("zsuggestion-many-fixture ");
     session.wait_for_pane_contains("task-001");
     let listed = rows();
@@ -999,10 +999,7 @@ fn menu_shows_only_rows() {
         listed[0].starts_with("› task-001 ") && listed[0].ends_with(" ▐"),
         "{listed:?}"
     );
-    assert!(
-        listed[1].starts_with("› task-002 ") && listed[1..].iter().all(|row| row.ends_with(" ▕")),
-        "{listed:?}"
-    );
+    assert_eq!(listed[1..3], ["› task-002", "› task-003"]);
 
     session.clear_line();
 }

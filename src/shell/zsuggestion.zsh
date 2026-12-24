@@ -604,13 +604,10 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     (( title_width + description_width < min_text_width )) &&
       title_width=$(( min_text_width - description_width ))
     box_width=$(( title_width + description_width + 4 + gap_width + has_scrollbar ))
-    # The rail is a hairline and the thumb a thicker part of it. Both keep to the
-    # far edge, apart from the background of the selected row next to them.
-    local rail="▕" thumb="▐"
-    if (( ! _ZSUGGESTION_UTF8_UI )); then
-      rail="|"
-      thumb="#"
-    fi
+    # Half a column wide, so it stays apart from the background of the selected
+    # row next to it.
+    local thumb="▐"
+    (( _ZSUGGESTION_UTF8_UI )) || thumb="|"
     local thumb_size=0 thumb_pos=0
     if (( has_scrollbar )); then
       thumb_size=$(( window_size * window_size / total ))
@@ -705,10 +702,8 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
         local row_offset=$(( index - _ZSUGGESTION_MENU_START ))
         if (( row_offset >= thumb_pos && row_offset < thumb_pos + thumb_size )); then
           POSTDISPLAY+="$thumb"
-        else
-          POSTDISPLAY+="$rail"
+          region_highlight+=("$row_end $(( row_end + 1 )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
         fi
-        region_highlight+=("$row_end $(( row_end + 1 )) fg=__ZSUGGESTION_UI_MUTED__ memo=zsuggestion")
       fi
     done
 

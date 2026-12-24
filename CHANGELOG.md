@@ -26,8 +26,8 @@ headings that have no entries for a release.
 ### Changed
 
 - The completion menu is plainer. A row is an icon, the suggestion, and a dimmed
-  description; the kind labels and the key hints below the menu are gone. The
-  scrollbar is thin and dimmed, and appears only when rows are hidden.
+  description; the kind labels, the key hints below the menu, and the line along
+  its right side are gone. A thin scrollbar appears only when rows are hidden.
   Descriptions use the freed width, and placeholders such as "File" or "System
   command" are no longer shown.
 - The preview on wide terminals has no heading, and one dimmed line gives the
