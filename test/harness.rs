@@ -406,16 +406,12 @@ impl Pane {
         self.wait_for_zle();
     }
 
-    /// Cancels the edited line with a single Ctrl-C.
+    /// Cancels the edited line with a single Ctrl-C. If Zsh forgets the key, the
+    /// line goes a moment later, when the frontend notices.
     pub fn clear_line(&self) {
         self.send_keys("C-c");
         self.wait_for_zle();
-        let state = self.state();
-        assert!(
-            state.buffer.is_empty(),
-            "Ctrl-C kept the line: {state:?}\n{}",
-            self.capture()
-        );
+        self.wait_for_state("Ctrl-C kept the line", |state| state.buffer.is_empty());
     }
 
     /// Leaves search or closes the menu, like the Escape key but without the
