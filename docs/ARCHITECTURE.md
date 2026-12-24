@@ -37,7 +37,9 @@ Command descriptions, parsed root options, subcommands, and documented option
 values live in a separate owner-private JSON cache keyed by executable identity.
 Cache misses expire after one day; descriptions expire after 30 days or when
 the executable changes. Cache loading is independent of the history database
-and its completion lock.
+and its completion lock. A request compares the modification times of the `PATH`
+directories with the last scan, at most once per second, and lists the commands
+again when one differs. `PATH` itself is the one the daemon was started with.
 
 The shell sends only command text, working directory, timestamp, session ID,
 and exit code. zsuggestion never collects stdout, stderr, environment values,

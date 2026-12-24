@@ -65,6 +65,8 @@ headings that have no entries for a release.
   entries only.
 - Commands with a dot in their name, such as `python3.14` and `mkfs.ext4`, are
   still suggested after you type the dot, and so are their flags.
+- Programs you install or remove appear in or leave the menu within about a
+  second. Previously this took a restart of the daemon.
 - Files offered by some Zsh completions no longer appear above flags,
   subcommands, and directories, and command names from Zsh completion are
   sorted instead of appearing in random order.

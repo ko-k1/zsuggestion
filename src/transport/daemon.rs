@@ -246,6 +246,7 @@ fn dispatch(
             if cwd.len() > MAX_PATH_BYTES {
                 bail!("working directory is too long");
             }
+            commands.refresh();
             let completion = {
                 let store = store.lock().expect("store lock poisoned");
                 domain::complete(
@@ -270,6 +271,7 @@ fn dispatch(
             if cwd.len() > MAX_PATH_BYTES {
                 bail!("working directory is too long");
             }
+            commands.refresh();
             let completion = domain::fuzzy(
                 &store.lock().expect("store lock poisoned"),
                 commands,

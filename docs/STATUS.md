@@ -15,8 +15,8 @@ The current slice includes:
   owner-private Unix socket.
 - SQLite WAL history shared by all shells on a host, with change-detected Zsh
   history import, ranked by directory and recency.
-- Cached `PATH` command inventory, shell builtins, semantic command icons, and
-  authored descriptions for common tools.
+- Cached `PATH` command inventory that follows installs and removals, shell
+  builtins, semantic command icons, and authored descriptions for common tools.
 - Lazy command-description enrichment from exact man pages and, on macOS,
   sandboxed `--help` output, with persistent caching keyed by executable
   identity.
