@@ -20,64 +20,44 @@ add-zle-hook-widget line-pre-redraw _zsuggestion_menu_pre_redraw
 preexec_functions=(_zsuggestion_preexec ${preexec_functions:#_zsuggestion_preexec})
 precmd_functions=(_zsuggestion_precmd ${precmd_functions:#_zsuggestion_precmd})
 
+# Sets REPLY to the widget that key $1 runs, or to $2 if it runs none.
+_zsuggestion_bound_widget() {
+  REPLY="${$(bindkey "$1")##* }"
+  [[ -n "$REPLY" && "$REPLY" != undefined-key ]] || REPLY="$2"
+}
+
+# Loading the frontend again must not take its own widgets for the ones it
+# replaced, so remember those only the first time.
 if [[ -z "${widgets[_zsuggestion-native-self-insert]:-}" ]]; then
-  typeset -g _ZSUGGESTION_PREVIOUS_TRIGGER="${$(bindkey '__ZSUGGESTION_COMPLETION_KEY__')##* }"
-  [[ -z "$_ZSUGGESTION_PREVIOUS_TRIGGER" || "$_ZSUGGESTION_PREVIOUS_TRIGGER" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_TRIGGER=set-mark-command
-  typeset -g _ZSUGGESTION_PREVIOUS_DOWN="${$(bindkey '^N')##* }"
-  typeset -g _ZSUGGESTION_PREVIOUS_UP="${$(bindkey '^K')##* }"
-  typeset -g _ZSUGGESTION_PREVIOUS_SHIFT_TAB="${$(bindkey '^[[Z')##* }"
-  typeset -g _ZSUGGESTION_PREVIOUS_ESCAPE="${$(bindkey '^[')##* }"
-  typeset -g _ZSUGGESTION_PREVIOUS_ENTER="${$(bindkey '^M')##* }"
-  typeset -g _ZSUGGESTION_PREVIOUS_HISTORY_UP="${$(bindkey '^[[A')##* }"
-  typeset -g _ZSUGGESTION_PREVIOUS_HISTORY_UP_APPLICATION="${$(bindkey '^[OA')##* }"
-  typeset -g _ZSUGGESTION_PREVIOUS_HISTORY_DOWN="${$(bindkey '^[[B')##* }"
-  typeset -g _ZSUGGESTION_PREVIOUS_HISTORY_DOWN_APPLICATION="${$(bindkey '^[OB')##* }"
-  [[ -z "$_ZSUGGESTION_PREVIOUS_DOWN" || "$_ZSUGGESTION_PREVIOUS_DOWN" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_DOWN=down-line-or-history
-  [[ -z "$_ZSUGGESTION_PREVIOUS_UP" || "$_ZSUGGESTION_PREVIOUS_UP" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_UP=kill-line
-  [[ -z "$_ZSUGGESTION_PREVIOUS_SHIFT_TAB" || "$_ZSUGGESTION_PREVIOUS_SHIFT_TAB" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_SHIFT_TAB=reverse-menu-complete
-  [[ -z "$_ZSUGGESTION_PREVIOUS_ESCAPE" ]] && _ZSUGGESTION_PREVIOUS_ESCAPE=undefined-key
-  [[ -z "$_ZSUGGESTION_PREVIOUS_ENTER" || "$_ZSUGGESTION_PREVIOUS_ENTER" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_ENTER=accept-line
-  [[ -z "$_ZSUGGESTION_PREVIOUS_HISTORY_UP" || "$_ZSUGGESTION_PREVIOUS_HISTORY_UP" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_HISTORY_UP=up-line-or-history
-  [[ -z "$_ZSUGGESTION_PREVIOUS_HISTORY_UP_APPLICATION" ||
-     "$_ZSUGGESTION_PREVIOUS_HISTORY_UP_APPLICATION" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_HISTORY_UP_APPLICATION=$_ZSUGGESTION_PREVIOUS_HISTORY_UP
-  [[ -z "$_ZSUGGESTION_PREVIOUS_HISTORY_DOWN" || "$_ZSUGGESTION_PREVIOUS_HISTORY_DOWN" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_HISTORY_DOWN=down-line-or-history
-  [[ -z "$_ZSUGGESTION_PREVIOUS_HISTORY_DOWN_APPLICATION" ||
-     "$_ZSUGGESTION_PREVIOUS_HISTORY_DOWN_APPLICATION" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_HISTORY_DOWN_APPLICATION=$_ZSUGGESTION_PREVIOUS_HISTORY_DOWN
-  zle -A "$_ZSUGGESTION_PREVIOUS_TRIGGER" _zsuggestion-native-trigger
-  zle -A "$_ZSUGGESTION_PREVIOUS_DOWN" _zsuggestion-native-down
-  zle -A "$_ZSUGGESTION_PREVIOUS_UP" _zsuggestion-native-up
-  zle -A "$_ZSUGGESTION_PREVIOUS_SHIFT_TAB" _zsuggestion-native-shift-tab
-  zle -A "$_ZSUGGESTION_PREVIOUS_ESCAPE" _zsuggestion-native-escape
-  zle -A "$_ZSUGGESTION_PREVIOUS_ENTER" _zsuggestion-native-enter
-  zle -A "$_ZSUGGESTION_PREVIOUS_HISTORY_UP" _zsuggestion-native-history-up
-  zle -A "$_ZSUGGESTION_PREVIOUS_HISTORY_UP_APPLICATION" _zsuggestion-native-history-up-application
-  zle -A "$_ZSUGGESTION_PREVIOUS_HISTORY_DOWN" _zsuggestion-native-history-down
-  zle -A "$_ZSUGGESTION_PREVIOUS_HISTORY_DOWN_APPLICATION" _zsuggestion-native-history-down-application
+  () {
+    local name key default REPLY
+    # An application-mode arrow key without a widget runs the one of the normal
+    # arrow key, on the line before it.
+    for name key default in \
+      trigger '__ZSUGGESTION_COMPLETION_KEY__' set-mark-command \
+      down '^N' down-line-or-history \
+      up '^K' kill-line \
+      shift-tab '^[[Z' reverse-menu-complete \
+      escape '^[' undefined-key \
+      enter '^M' accept-line \
+      history-up '^[[A' up-line-or-history \
+      history-up-application '^[OA' '' \
+      history-down '^[[B' down-line-or-history \
+      history-down-application '^[OB' '' \
+      space ' ' self-insert \
+      interrupt '^C' send-break \
+      tab '^I' expand-or-complete
+    do
+      _zsuggestion_bound_widget "$key" "${default:-$REPLY}"
+      typeset -g "_ZSUGGESTION_PREVIOUS_${(U)name//-/_}=$REPLY"
+      zle -A "$REPLY" "_zsuggestion-native-$name"
+    done
+  }
   zle -A self-insert _zsuggestion-native-self-insert
-  typeset -g _ZSUGGESTION_PREVIOUS_SPACE="${$(bindkey ' ')##* }"
-  [[ -z "$_ZSUGGESTION_PREVIOUS_SPACE" || "$_ZSUGGESTION_PREVIOUS_SPACE" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_SPACE=self-insert
-  zle -A "$_ZSUGGESTION_PREVIOUS_SPACE" _zsuggestion-native-space
   zle -A backward-delete-char _zsuggestion-native-backward-delete
   zle -A bracketed-paste _zsuggestion-native-bracketed-paste
-  typeset -g _ZSUGGESTION_PREVIOUS_INTERRUPT="${$(bindkey '^C')##* }"
-  [[ -z "$_ZSUGGESTION_PREVIOUS_INTERRUPT" || "$_ZSUGGESTION_PREVIOUS_INTERRUPT" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_INTERRUPT=send-break
-  zle -A "$_ZSUGGESTION_PREVIOUS_INTERRUPT" _zsuggestion-native-interrupt
-  typeset -g _ZSUGGESTION_PREVIOUS_TAB="${$(bindkey '^I')##* }"
-  [[ -z "$_ZSUGGESTION_PREVIOUS_TAB" || "$_ZSUGGESTION_PREVIOUS_TAB" == "undefined-key" ]] && \
-    _ZSUGGESTION_PREVIOUS_TAB=expand-or-complete
-  zle -A "$_ZSUGGESTION_PREVIOUS_TAB" _zsuggestion-native-tab
 fi
+# A shell that loaded an older version lacks the widgets added since.
 if [[ -z "${widgets[_zsuggestion-native-space]:-}" ]]; then
   if [[ -z "${_ZSUGGESTION_PREVIOUS_SPACE:-}" || "$_ZSUGGESTION_PREVIOUS_SPACE" == zsuggestion-space ]]; then
     typeset -g _ZSUGGESTION_PREVIOUS_SPACE="${$(bindkey ' ')##* }"
