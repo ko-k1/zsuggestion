@@ -290,7 +290,7 @@ publish 1
 publish 0
 "#,
             list = part(
-                "  _zsuggestion_menu_list() {",
+                "  _zsuggestion_menu_pick() {",
                 "  _zsuggestion_menu_render() {"
             ),
             publish = part(
@@ -310,47 +310,33 @@ publish 0
     }
 
     #[test]
-    fn history_and_regular_rows_are_separate_lists() {
+    fn selection_follows_the_row_the_user_moved_to() {
         let Ok(zsh) = which_zsh() else { return };
         let integration = zsh_integration(&Settings::default()).unwrap();
-        let start = integration.find("  _zsuggestion_menu_list() {").unwrap();
+        let start = integration.find("  _zsuggestion_menu_pick() {").unwrap();
         let end = integration.find("  _zsuggestion_menu_render() {").unwrap();
-        // rows KINDS INDEX: menu rows are named after their kind and position.
+        // move TO_INDEX ROWS...: the user selects a row of the first list, then
+        // the rows change to each following list.
         let script = format!(
             r#"{helpers}
-rows() {{
-  _ZSUGGESTION_MENU_KINDS=(${{=1}}); _ZSUGGESTION_MENU_DISPLAYS=(${{=2}})
-}}
-list() {{ _ZSUGGESTION_MENU_INDEX=$1; _zsuggestion_menu_list; print -r -- "$reply" }}
-# move TO_INDEX KINDS ROWS...: the user selects a row, then the rows change to
-# each following pair of arguments.
+_ZSUGGESTION_FUZZY_ACTIVE=0
 move() {{
-  _ZSUGGESTION_MENU_INDEX=$1; _zsuggestion_menu_pick; shift
+  local index=$1; shift
+  _ZSUGGESTION_MENU_DISPLAYS=(${{=1}}); shift
+  _ZSUGGESTION_MENU_INDEX=$index; _zsuggestion_menu_pick
   local -a selected
   while (( $# )); do
-    rows "$1" "$2"; shift 2
+    _ZSUGGESTION_MENU_DISPLAYS=(${{=1}}); shift
     _zsuggestion_menu_reselect
     selected+=("${{_ZSUGGESTION_MENU_DISPLAYS[$_ZSUGGESTION_MENU_INDEX]}}")
   done
   print -r -- "$selected"
 }}
-_ZSUGGESTION_FUZZY_ACTIVE=0
-rows 'option option history history' 'a b h1 h2'; list 2; list 3
-rows 'option' 'a'; list 1
-rows 'history' 'h1'; list 1
-rows '' ''; list 1
-_ZSUGGESTION_FUZZY_ACTIVE=1; rows 'command history' 'a h1'; list 2
-_ZSUGGESTION_FUZZY_ACTIVE=0
-print moves
-rows 'file file file' 'a b c'; move 3 'option option file file file' 's t a b c'
-rows 'option option file' 's t a'; move 2 'file' 'a' 'option option file' 's t a'
-rows 'file file' 'a b'; move 1 'option file file' 's a b'
-rows 'option option option history' 'a b c h1'; move 3 'option history' 'a h1'
-rows 'history history' 'h1 h2'; move 1 'option history history' 'a h1 h2'
-rows 'history history' 'h1 h2'; move 2 'option history history' 'a h1 h2'
-rows 'option history history' 'a h1 h2'; move 3 'option option history' 'a b h2'
-rows 'option history history' 'a h1 h2'; move 3 'option option history' 'a b h1'
-rows 'option history' 'a h1'; move 2 'option option' 'a b'
+move 3 'a b c' 's t a b c'
+move 2 's t a' 'a' 's t a'
+move 1 'a b' 's a b'
+move 2 'h1 h2' 'a h1 h2'
+move 3 'a h1 h2' 'a b h1'
 "#,
             helpers = &integration[start..end]
         );
@@ -361,9 +347,7 @@ rows 'option history' 'a h1'; move 2 'option option' 'a b'
         assert!(output.status.success(), "{output:?}");
         assert_eq!(
             String::from_utf8(output.stdout).unwrap(),
-            // First row, last row, whether it is history, history row count.
-            "1 2 0 2\n3 4 1 2\n1 1 0 0\n1 1 1 1\n1 0 0 0\n1 2 0 0\nmoves\n\
-             c\na t\ns\na\na\nh2\nh2\nh1\na\n"
+            "c\na t\ns\nh2\na\n"
         );
     }
 

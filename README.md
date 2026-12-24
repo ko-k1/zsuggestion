@@ -44,16 +44,13 @@ As you type, a menu appears and highlights the best suggestion:
 | `Ctrl-R` | Search your history in the same menu; press again to move down |
 | `Enter` | Run your command as usual |
 
-Commands, flags, subcommands, values, files, and directories share the regular
-suggestion list. Commands come first, then flags, subcommands, and values, then
-directories and files. Commands, flags, and subcommands you used recently lead
-their group. Your command history is a separate list that never mixes with it
-or repeats it, so a command you ran without arguments is listed only as a
-command. The footer shows how many history entries there are, and `Down` past
-the last suggestion opens them, with each entry shown as a whole command.
-History opens by itself only when there is nothing else to suggest. For simple
-command lines, commands that only accept directories, such as `cd`, only show
-directory candidates. You never need completion scripts for each tool.
+All suggestions share one list. Commands come first, then flags, subcommands,
+and values, then directories and files, and your command history last. Commands,
+flags, and subcommands you used recently lead their group. A history entry that
+repeats another suggestion is left out, so a command you ran without arguments
+is listed only as a command. For simple command lines, commands that only accept
+directories, such as `cd`, only show directory candidates. You never need
+completion scripts for each tool.
 
 `Ctrl-R` replaces the shell's history search with the same menu: the line you
 have typed becomes the query, `Tab` puts the selected command on the line for
