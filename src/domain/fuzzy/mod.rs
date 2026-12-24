@@ -18,10 +18,8 @@ use crate::catalog::CommandCatalog;
 use crate::config::Settings;
 use crate::domain::completion::tiers::history::candidate;
 use crate::domain::completion::usage::Usage;
+use crate::domain::{Candidate, CandidateKind, CandidateSource, CompletionResponse, FuzzyScope};
 use crate::persistence::{HistoryCandidate, Store};
-use crate::transport::protocol::{
-    Candidate, CandidateKind, CandidateSource, CompletionResponse, FuzzyScope,
-};
 
 const FUZZY_HISTORY_LIMIT: usize = 4096;
 /// Rows returned by history search: enough to scroll like fzf's history

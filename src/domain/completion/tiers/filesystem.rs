@@ -9,7 +9,7 @@ use anyhow::Result;
 
 use super::super::segments::next_segment;
 use super::{aliases, paths};
-use crate::transport::protocol::{Alias, Candidate, CandidateKind, CandidateSource};
+use crate::domain::{Alias, Candidate, CandidateKind, CandidateSource};
 
 /// Time allowed for reading one directory, so a huge or slow one delays the
 /// menu only briefly. Local directories with 100,000 entries take less.

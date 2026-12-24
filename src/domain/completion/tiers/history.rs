@@ -16,8 +16,8 @@ use super::filesystem::{
     current_argument_start, explicit_path_token, resolve_directory, unescape_path_token,
 };
 use super::paths;
+use crate::domain::{Candidate, CandidateKind, CandidateSource};
 use crate::persistence::HistoryCandidate;
-use crate::transport::protocol::{Candidate, CandidateKind, CandidateSource};
 
 /// Turns `recorded` lines that extend `prefix` into candidates, in order. The
 /// checks run on demand, so taking a few rows inspects only a few entries.

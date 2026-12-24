@@ -6,6 +6,7 @@
 //! so a full higher tier never hides every lower-tier result. Each provider
 //! abstains rather than guess, so an empty response is a valid answer.
 
+mod candidate;
 mod completion;
 mod fuzzy;
 
@@ -14,8 +15,10 @@ use anyhow::{Result, bail};
 use crate::catalog::CommandCatalog;
 use crate::config::Settings;
 use crate::persistence::Store;
-use crate::transport::protocol::{Alias, CompletionResponse};
 
+pub use candidate::{
+    Alias, Candidate, CandidateKind, CandidateSource, CompletionResponse, FuzzyScope,
+};
 pub use fuzzy::fuzzy;
 
 use completion::tiers::{aliases, filesystem, paths};
@@ -150,7 +153,6 @@ mod tests {
     use crate::config::{AcceptMode, Settings};
     use crate::domain::completion::tiers::history::description as history_description;
     use crate::persistence::Store;
-    use crate::transport::protocol::{CandidateKind, CandidateSource};
 
     #[test]
     fn completes_cached_root_command_options() {

@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use super::tiers::filesystem::current_argument_start;
+use crate::domain::Candidate;
 use crate::persistence::HistoryCandidate;
-use crate::transport::protocol::Candidate;
 
 const MAX_WORD_BYTES: usize = 128;
 

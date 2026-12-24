@@ -10,8 +10,8 @@ pub(super) mod usage;
 
 use crate::catalog::CommandCatalog;
 use crate::config::{AcceptMode, Settings};
+use crate::domain::{Alias, Candidate, CandidateKind, CandidateSource};
 use crate::persistence::HistoryCandidate;
-use crate::transport::protocol::{Alias, Candidate, CandidateKind, CandidateSource};
 
 use self::context::{option_context, subcommand_context, value_context};
 use self::segments::next_segment;

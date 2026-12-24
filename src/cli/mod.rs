@@ -10,9 +10,10 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::config::{Paths, Settings};
+use crate::domain::{Alias, FuzzyScope};
 use crate::output::{self, OutputFormat};
 use crate::shell;
-use crate::transport::protocol::{Alias, FuzzyScope, Request, Response};
+use crate::transport::protocol::{Request, Response};
 use crate::transport::{client, daemon};
 use crate::{clock, preview};
 

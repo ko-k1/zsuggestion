@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 
 use crate::domain::completion::tiers::history::sanitize_display;
 use crate::domain::valid_command_prefix;
-use crate::transport::protocol::{Alias, Candidate, CandidateKind, CandidateSource};
+use crate::domain::{Alias, Candidate, CandidateKind, CandidateSource};
 
 const MAX_ALIASES: usize = 64;
 
