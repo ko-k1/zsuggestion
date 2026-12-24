@@ -982,7 +982,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
   }
 
   # Succeeds when $1 contains shell syntax outside quotes that the daemon's
-  # path classifier does not model; a port of `paths::has_unquoted_syntax`.
+  # path classifier does not model; a port of `words::has_unquoted_syntax`.
   _zsuggestion_has_unquoted_syntax() {
     emulate -L zsh
     # Fast path: without any candidate syntax character there is nothing to

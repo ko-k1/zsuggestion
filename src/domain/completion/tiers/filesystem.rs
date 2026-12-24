@@ -2,12 +2,14 @@
 //! paths in command position.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
 use super::super::segments::next_segment;
+use super::super::words::{current_argument_start, escape_path_suffix, unescape_path_token};
+use super::paths::{explicit_path_token, resolve_directory};
 use super::{aliases, paths};
 use crate::domain::{Alias, Candidate, CandidateKind, CandidateSource};
 
@@ -143,12 +145,6 @@ fn kept_directories(directories: usize, files: usize, limit: usize) -> usize {
     directories.min(limit - files.min(limit / 2))
 }
 
-pub(crate) fn explicit_path_token(token: &str) -> bool {
-    ["./", "../", "/", "~/"]
-        .iter()
-        .any(|prefix| token.starts_with(prefix))
-}
-
 #[cfg(unix)]
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -159,72 +155,6 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn is_executable(_path: &Path) -> bool {
     false
-}
-
-pub(crate) fn resolve_directory(directory_text: &str, cwd: &str) -> PathBuf {
-    if directory_text == "~/" {
-        return std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(cwd));
-    }
-    if let Some(relative) = directory_text.strip_prefix("~/") {
-        return std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(cwd))
-            .join(relative);
-    }
-    let directory = Path::new(directory_text);
-    if directory.is_absolute() {
-        directory.to_owned()
-    } else {
-        Path::new(cwd).join(directory)
-    }
-}
-
-pub(crate) fn unescape_path_token(value: &str) -> Option<String> {
-    let mut unescaped = String::new();
-    let mut escaped = false;
-    for character in value.chars() {
-        if escaped {
-            unescaped.push(character);
-            escaped = false;
-        } else if character == '\\' {
-            escaped = true;
-        } else if character.is_control() || "'\";&|><$`(){}[]!*?".contains(character) {
-            return None;
-        } else {
-            unescaped.push(character);
-        }
-    }
-    (!escaped).then_some(unescaped)
-}
-
-pub(crate) fn current_argument_start(buffer: &str) -> Option<usize> {
-    let mut start = None;
-    let mut escaped = false;
-    for (index, character) in buffer.char_indices() {
-        if escaped {
-            escaped = false;
-        } else if character == '\\' {
-            escaped = true;
-        } else if character.is_whitespace() {
-            start = Some(index + character.len_utf8());
-        }
-    }
-    start
-}
-
-fn escape_path_suffix(value: &str) -> String {
-    let mut escaped = String::new();
-    for character in value.chars() {
-        if character.is_ascii()
-            && !(character.is_ascii_alphanumeric() || "_-+.@%,".contains(character))
-        {
-            escaped.push('\\');
-        }
-        escaped.push(character);
-    }
-    escaped
 }
 
 #[cfg(test)]

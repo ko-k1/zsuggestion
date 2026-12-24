@@ -7,9 +7,11 @@ pub(super) mod context;
 pub(super) mod segments;
 pub(super) mod tiers;
 pub(super) mod usage;
+pub(super) mod words;
 
 use crate::catalog::CommandCatalog;
 use crate::config::{AcceptMode, Settings};
+use crate::domain::candidate::suffix_or_space;
 use crate::domain::{Alias, Candidate, CandidateKind, CandidateSource};
 use crate::persistence::HistoryCandidate;
 
@@ -44,18 +46,9 @@ pub(crate) fn command_tier(
                 .iter()
                 .any(|candidate| candidate.display == entry.name)
         })
-        .map(|entry| {
-            let suffix = entry.name.strip_prefix(buffer).unwrap_or_default();
-            let insertion = if suffix.is_empty() { " " } else { suffix };
-            Candidate {
-                display: entry.name.clone(),
-                description: entry.description.clone(),
-                description_pending: entry.description_pending,
-                kind: CandidateKind::Command,
-                insert_text: insertion.to_owned(),
-                accept_text: insertion.to_owned(),
-                source: CandidateSource::Command,
-            }
+        .map(|entry| Candidate {
+            description_pending: entry.description_pending,
+            ..Candidate::command(&entry.name, buffer, entry.description)
         })
         .collect();
     candidates.extend(command_candidates);
@@ -162,7 +155,7 @@ fn structured_candidate(
     if suffix.is_empty() && !exact_inserts_space {
         return None;
     }
-    let insertion = if suffix.is_empty() { " " } else { suffix };
+    let insertion = suffix_or_space(suffix);
     Some(Candidate {
         display: if suffix.is_empty() {
             buffer.to_owned()

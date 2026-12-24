@@ -56,6 +56,28 @@ pub struct Candidate {
     pub source: CandidateSource,
 }
 
+impl Candidate {
+    /// A command name that completes `typed`, which it starts with.
+    pub(super) fn command(name: &str, typed: &str, description: String) -> Self {
+        let insertion = suffix_or_space(name.strip_prefix(typed).unwrap_or_default());
+        Self {
+            display: name.to_owned(),
+            description,
+            description_pending: false,
+            kind: CandidateKind::Command,
+            insert_text: insertion.to_owned(),
+            accept_text: insertion.to_owned(),
+            source: CandidateSource::Command,
+        }
+    }
+}
+
+/// What accepting a word inserts: the part not typed yet or, when nothing is
+/// missing, the space that ends the word.
+pub(super) fn suffix_or_space(suffix: &str) -> &str {
+    if suffix.is_empty() { " " } else { suffix }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CandidateKind {

@@ -18,7 +18,7 @@ use crate::catalog::CommandCatalog;
 use crate::config::Settings;
 use crate::domain::completion::tiers::history::candidate;
 use crate::domain::completion::usage::Usage;
-use crate::domain::{Candidate, CandidateKind, CandidateSource, CompletionResponse, FuzzyScope};
+use crate::domain::{Candidate, CandidateSource, CompletionResponse, FuzzyScope};
 use crate::persistence::{HistoryCandidate, Store};
 
 const FUZZY_HISTORY_LIMIT: usize = 4096;
@@ -62,11 +62,8 @@ pub fn fuzzy(
         candidates.push(candidate);
     }
     Ok(CompletionResponse {
-        replace_start_byte: 0,
-        replace_end_byte: 0,
         candidates,
-        enrichment_pending: false,
-        used_words: Vec::new(),
+        ..CompletionResponse::empty(0)
     })
 }
 
@@ -95,15 +92,7 @@ fn search_pool(
     let usage = Usage::at_cursor("", recorded);
     let (mut used, unused): (Vec<_>, Vec<_>) = commands
         .into_iter()
-        .map(|command| Candidate {
-            display: command.name.clone(),
-            description: command.description,
-            description_pending: false,
-            kind: CandidateKind::Command,
-            insert_text: command.name.clone(),
-            accept_text: command.name,
-            source: CandidateSource::Command,
-        })
+        .map(|command| Candidate::command(&command.name, "", command.description))
         .partition(|command| usage.contains(&command.display));
     usage.sort("", &mut used);
 

@@ -14,7 +14,7 @@ use crate::VERSION;
 use crate::catalog::CommandCatalog;
 use crate::clock::now_ms;
 use crate::config::{Paths, Settings};
-use crate::domain;
+use crate::domain::{self, CompletionQuery};
 use crate::persistence::Store;
 use crate::transport::protocol::{PROTOCOL_VERSION, Request, RequestEnvelope, Response};
 
@@ -329,16 +329,14 @@ fn dispatch(
             commands.refresh();
             let completion = {
                 let store = store.lock().expect("store lock poisoned");
-                domain::complete(
-                    &store,
-                    commands,
-                    &buffer,
+                let query = CompletionQuery {
+                    buffer: &buffer,
                     cursor_byte,
-                    &cwd,
+                    cwd: &cwd,
                     limit,
-                    &aliases,
-                    settings,
-                )?
+                    aliases: &aliases,
+                };
+                domain::complete(&store, commands, query, settings)?
             };
             Ok(Response::Completion(completion))
         }
