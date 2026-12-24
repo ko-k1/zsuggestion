@@ -63,6 +63,8 @@ headings that have no entries for a release.
   are found in directories with thousands of entries. Previously eight
   subdirectories could hide every file, and `cd` looked at the first 1,024
   entries only.
+- Commands with a dot in their name, such as `python3.14` and `mkfs.ext4`, are
+  still suggested after you type the dot, and so are their flags.
 - Files offered by some Zsh completions no longer appear above flags,
   subcommands, and directories, and command names from Zsh completion are
   sorted instead of appearing in random order.

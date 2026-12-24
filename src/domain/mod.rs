@@ -130,12 +130,14 @@ pub fn complete(
     Ok(response)
 }
 
+/// Accepts the start of a command name. Names may contain dots (`python3.14`,
+/// `mkfs.ext4`), but a leading dot starts a path or the `.` builtin.
 pub(crate) fn valid_command_prefix(buffer: &str) -> bool {
     !buffer.is_empty()
         && !buffer.starts_with('.')
         && buffer
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'+'))
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'+'))
 }
 
 #[cfg(test)]
@@ -179,6 +181,59 @@ mod tests {
         assert_eq!(completion.candidates[0].kind, CandidateKind::Option);
         assert_eq!(completion.candidates[0].source, CandidateSource::Help);
         assert_eq!(completion.candidates[1].display, "tool --version");
+    }
+
+    #[test]
+    fn completes_command_names_with_dots() {
+        let store = Store::in_memory().unwrap();
+        let commands =
+            CommandCatalog::from_entries(["mkfs", "mkfs.ext4", "mkfs.xfs"].map(|name| {
+                CommandEntry {
+                    name: name.to_owned(),
+                    description: String::new(),
+                }
+            }));
+        let displays = |buffer: &str| -> Vec<_> {
+            complete(
+                &store,
+                &commands,
+                buffer,
+                buffer.len(),
+                "/",
+                None,
+                &[],
+                &Settings::default(),
+            )
+            .unwrap()
+            .candidates
+            .into_iter()
+            .map(|candidate| candidate.display)
+            .collect()
+        };
+        assert_eq!(displays("mkfs."), ["mkfs.ext4", "mkfs.xfs"]);
+        assert_eq!(displays("mkfs.x"), ["mkfs.xfs"]);
+        assert!(displays(".").is_empty());
+
+        let commands = CommandCatalog::from_options(
+            "mkfs.ext4",
+            vec![OptionMatch {
+                spelling: "-L".to_owned(),
+                description: "Set the label".to_owned(),
+            }],
+        );
+        let buffer = "mkfs.ext4 -";
+        let completion = complete(
+            &store,
+            &commands,
+            buffer,
+            buffer.len(),
+            "/",
+            None,
+            &[],
+            &Settings::default(),
+        )
+        .unwrap();
+        assert_eq!(completion.candidates[0].display, "mkfs.ext4 -L");
     }
 
     #[test]

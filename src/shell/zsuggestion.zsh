@@ -838,7 +838,7 @@ if [[ -o interactive ]] && (( $+commands[zsuggestion] )); then
     local -A seen
     (( ${#aliases} )) || return 0
     if [[ "$buffer" != *[[:space:]]* ]]; then
-      [[ "$buffer" == [[:alnum:]_+-]## ]] || return 0
+      [[ "$buffer" == [[:alnum:]_+-][[:alnum:]_.+-]# ]] || return 0
       for name in ${${(ok)aliases[(I)${(b)buffer}*]}[1,32]}; do
         reply+=("--alias=${name}=${aliases[$name]}")
       done
