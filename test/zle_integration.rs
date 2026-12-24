@@ -129,13 +129,12 @@ fn rows_have_no_left_bar_and_line_up_with_the_edited_word() {
         }))
     };
     let assert_rows = |rows: &[String]| {
-        let edited_column = session.cursor_x();
         for row in rows {
             assert!(!row.contains('▌'), "a row had a bar on its left: {row:?}");
             let icon_column = row.chars().position(|c| c == '▸').unwrap();
-            assert_eq!(
-                icon_column + 2,
-                edited_column,
+            // The cursor returns to the edited word after the rows are drawn.
+            assert!(
+                wait_until(|| session.cursor_x() == icon_column + 2),
                 "candidate text was not under the edited word: {row:?}"
             );
         }
