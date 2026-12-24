@@ -30,14 +30,19 @@ _zsuggestion_native_cancel() {
   _ZSUGGESTION_NATIVE_INFLIGHT_CURSOR=0
 }
 
+# Runs the completion widget $1 for a key that the user pressed. Ctrl-C then only
+# stops the completion, as in plain Zsh, so the ticker must not report it.
 _zsuggestion_call_native_completion() {
-  local widget="$1"
+  local widget="$1" ticking=$(( _ZSUGGESTION_MENU_TICK_FD >= 0 ))
+  _zsuggestion_menu_stop_ticker
   _ZSUGGESTION_IN_NATIVE_COMPLETION=1
   {
     zle "$widget"
   } always {
     _ZSUGGESTION_IN_NATIVE_COMPLETION=0
   }
+  (( ticking )) && _zsuggestion_menu_start_ticker
+  return 0
 }
 
 # Ctrl-C usually means "stop completing" to a completion widget, so ZLE

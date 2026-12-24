@@ -189,7 +189,9 @@ _zsuggestion_menu_apply_result() {
 _zsuggestion_menu_line_init() {
   # Ctrl-C skips the line-finish hook. Drop what the cancelled line still has
   # pending first: measuring the prompt waits for input, which lets handlers
-  # run, and a late reply would put the old text back on this line.
+  # run. A late reply would put the old text back on this line, and the ticker
+  # would report the Ctrl-C again.
+  _zsuggestion_menu_stop_ticker
   _zsuggestion_menu_clear
   _zsuggestion_measure_prompt
   _ZSUGGESTION_FUZZY_ACTIVE=0

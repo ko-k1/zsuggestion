@@ -166,6 +166,7 @@ zle -N zsuggestion-history-down-application _zsuggestion_history_down_applicatio
 zle -N zsuggestion-menu-ready _zsuggestion_menu_request_ready
 zle -N zsuggestion-menu-apply _zsuggestion_menu_apply_result
 zle -N zsuggestion-menu-tick _zsuggestion_menu_tick
+zle -N zsuggestion-menu-interrupted _zsuggestion_menu_interrupted
 zle -C zsuggestion-native-capture .complete-word _zsuggestion_native_capture_widget
 zle -N self-insert _zsuggestion_self_insert
 zle -N zsuggestion-space _zsuggestion_space

@@ -93,8 +93,8 @@ headings that have no entries for a release.
   from an earlier query while new results are still loading; the key beeps
   instead.
 - `Ctrl-C` cancels the command line also when pressed while suggestions are
-  loading. Previously it was sometimes ignored until the next key, or the
-  cancelled text came back on the new line, most often over SSH.
+  loading. Previously it was sometimes ignored, for good or until the next key,
+  or the cancelled text came back on the new line, most often over SSH.
 - Keys are no longer held back at a new prompt until you pause typing when the
   terminal does not report its cursor position.
 - History no longer stays hidden until slow Zsh completion finishes when the
