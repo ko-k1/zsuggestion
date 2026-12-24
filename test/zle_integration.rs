@@ -898,17 +898,17 @@ fn history_is_a_separate_list() {
 fn selection_follows_its_row_when_native_results_arrive() {
     let session = ZleSession::new();
 
-    // Files are listed at once. The native value takes 1.2 s and then sorts
-    // above them, which moves every file down by one row.
+    // The repository's directories are listed at once. The native value takes
+    // 1.2 s and then sorts above them, which moves every row down by one.
     session.send_keys_literal("zsuggestion-slow-fixture ");
-    session.wait_for_pane_contains("filesystem-alpha");
+    session.wait_for_pane_contains("▸ docs/");
     session.send_keys("Down");
     session.send_keys("Down");
     session.dump_state();
     let selected = session.read_state_fields()[6].clone();
     assert!(
         selected.starts_with("zsuggestion-slow-fixture "),
-        "no file was selected: {selected:?}"
+        "no directory was selected: {selected:?}"
     );
 
     session.wait_for_pane_contains("= slow-value");
