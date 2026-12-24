@@ -424,12 +424,18 @@ impl Pane {
     }
 
     /// Waits until the line editor handles keys.
+    ///
+    /// Pauses between key presses: when the terminal does not report the cursor
+    /// position, the frontend handles no keys until none arrive for 0.2 s.
     pub fn wait_for_zle(&self) {
         let _ = fs::remove_file(&self.sync_file);
         let ready = poll(PATIENCE, Duration::ZERO, || {
             self.send_keys("C-g");
-            thread::sleep(Duration::from_millis(50));
-            self.sync_file.exists().then_some(())
+            poll(
+                Duration::from_millis(300),
+                Duration::from_millis(10),
+                || self.sync_file.exists().then_some(()),
+            )
         });
         assert!(
             ready.is_some(),

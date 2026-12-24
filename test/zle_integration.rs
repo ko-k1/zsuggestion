@@ -1082,7 +1082,7 @@ fn ascii_non_utf8_fallback_menu() {
         !capture.contains("<e2>") && !capture.contains('╭'),
         "non-UTF-8 menu still contained Unicode rendering:\n{capture}"
     );
-    assert_eq!(ascii.cursor_x(), 5);
+    assert!(wait_until(|| ascii.cursor_x() == 5));
 
     ascii.send_keys("BSpace");
     assert!(wait_until(|| ascii.cursor_x() == 4));
@@ -1098,7 +1098,7 @@ fn ascii_non_utf8_fallback_menu() {
         capture.contains("zsuggestion") && !capture.contains("+-"),
         "narrow terminal did not retain a compact suggestion:\n{capture}"
     );
-    assert_eq!(ascii.cursor_x(), 5);
+    assert!(wait_until(|| ascii.cursor_x() == 5));
 
     ascii.send_keys("C-c");
     ascii.wait_for_zle();
