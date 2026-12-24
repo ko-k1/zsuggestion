@@ -11,40 +11,22 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use super::super::{DescriptionJob, Enrichment};
-use super::TEMP_SEQUENCE;
-use super::parse::{
-    parse_help_description, parse_man_description, parse_option_values, parse_options,
-    parse_subcommands,
-};
+use super::parse::{parse_enrichment, parse_help_description, parse_man_description};
+use super::{DescriptionJob, Enrichment, TEMP_SEQUENCE};
+use crate::process;
 
 const OUTPUT_MAX_BYTES: u64 = 64 * 1024;
 const MAN_TIMEOUT: Duration = Duration::from_millis(1_500);
 const HELP_TIMEOUT: Duration = Duration::from_millis(1_000);
 
-pub(crate) fn discover_enrichment(job: &DescriptionJob, output_dir: &Path) -> Enrichment {
+pub(super) fn discover_enrichment(job: &DescriptionJob, output_dir: &Path) -> Enrichment {
     let mut enrichment = man_enrichment(&job.name, output_dir).unwrap_or_default();
-    if (enrichment.description.is_none()
-        || enrichment.options.is_empty()
-        || enrichment.subcommands.is_empty()
-        || enrichment.option_values.is_empty())
+    if !enrichment.is_complete()
         && let Some(help) = help_enrichment(job, output_dir)
     {
-        if enrichment.description.is_none() {
-            enrichment.description = help.description;
-        }
-        if enrichment.options.is_empty() {
-            enrichment.options = help.options;
-        }
-        if enrichment.subcommands.is_empty() {
-            enrichment.subcommands = help.subcommands;
-        }
-        if enrichment.option_values.is_empty() {
-            enrichment.option_values = help.option_values;
-        }
+        enrichment.fill_gaps(help);
     }
     enrichment
 }
@@ -64,12 +46,10 @@ fn man_enrichment(name: &str, output_dir: &Path) -> Option<Enrichment> {
         .env("MANPAGER", "cat")
         .env("PAGER", "cat");
     let output = run_bounded(command, output_dir, MAN_TIMEOUT)?;
-    Some(Enrichment {
-        description: parse_man_description(name, &output),
-        options: parse_options(&output),
-        subcommands: parse_subcommands(&output),
-        option_values: parse_option_values(&output),
-    })
+    Some(parse_enrichment(
+        parse_man_description(name, &output),
+        &output,
+    ))
 }
 
 /// Runs the program with `--help`, only inside the macOS sandbox. A program may
@@ -96,19 +76,13 @@ fn help_enrichment(job: &DescriptionJob, output_dir: &Path) -> Option<Enrichment
         .env("MANPAGER", "cat")
         .env("TERM", "dumb");
     let output = run_bounded(command, output_dir, HELP_TIMEOUT)?;
-    Some(Enrichment {
-        description: parse_help_description(&job.name, &output),
-        options: parse_options(&output),
-        subcommands: parse_subcommands(&output),
-        option_values: parse_option_values(&output),
-    })
+    Some(parse_enrichment(
+        parse_help_description(&job.name, &output),
+        &output,
+    ))
 }
 
-pub(crate) fn run_bounded(
-    mut command: Command,
-    output_dir: &Path,
-    timeout: Duration,
-) -> Option<String> {
+fn run_bounded(mut command: Command, output_dir: &Path, timeout: Duration) -> Option<String> {
     let (path, mut output) = temporary_output(output_dir)?;
     let stdout = output.try_clone().ok()?;
     let stderr = output.try_clone().ok()?;
@@ -139,25 +113,8 @@ pub(crate) fn run_bounded(
         }
     };
     let _ = fs::remove_file(&path);
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-            Ok(None) | Err(_) => {
-                unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                break;
-            }
-        }
-    }
-    unsafe {
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
-    }
-    let _ = child.wait();
+    process::wait_or_kill(&mut child, timeout);
+    process::kill_group(&child);
 
     output.seek(SeekFrom::Start(0)).ok()?;
     let mut bytes = Vec::new();
@@ -189,9 +146,10 @@ fn temporary_output(directory: &Path) -> Option<(PathBuf, File)> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::cache::fingerprint;
+    use super::super::ExecutableFingerprint;
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
     use tempfile::tempdir;
 
     #[test]
@@ -203,7 +161,7 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         let job = DescriptionJob {
             name: "zsuggestion-probe-fixture".to_owned(),
-            fingerprint: fingerprint(&path, &fs::metadata(&path).unwrap()),
+            fingerprint: ExecutableFingerprint::new(&path, &fs::metadata(&path).unwrap()),
             path,
             authored_description: false,
         };

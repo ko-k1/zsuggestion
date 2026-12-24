@@ -1,28 +1,24 @@
+//! The shared per-host daemon: its lock, its socket, and its connections.
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-use crate::VERSION;
-use crate::catalog::CommandCatalog;
-use crate::clock::now_ms;
+use super::protocol::{PROTOCOL_VERSION, RequestEnvelope, Response};
+use super::service::Service;
 use crate::config::{Paths, Settings};
-use crate::domain;
-use crate::persistence::Store;
-use crate::transport::protocol::{PROTOCOL_VERSION, Request, RequestEnvelope, Response};
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_CONNECTIONS: usize = 64;
-const MAX_PATH_BYTES: usize = 16 * 1024;
-const MAX_SESSION_ID_BYTES: usize = 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub fn serve(paths: Paths, settings: Settings) -> Result<()> {
@@ -35,13 +31,7 @@ pub fn serve(paths: Paths, settings: Settings) -> Result<()> {
     fs::set_permissions(&paths.socket_file, fs::Permissions::from_mode(0o600))?;
     let _socket_guard = SocketGuard::new(paths.socket_file.clone())?;
 
-    let store = Arc::new(Mutex::new(Store::open(&paths.database_file)?));
-    let database_file = Arc::new(paths.database_file.clone());
-    let write_lock = Arc::new(Mutex::new(()));
-    let settings = Arc::new(settings);
-    let commands = Arc::new(CommandCatalog::discover(
-        paths.command_description_cache.clone(),
-    ));
+    let service = Arc::new(Service::open(&paths, settings)?);
     let executable = Executable::current();
     // A worker writes to this pair to end the loop below.
     let (stop_receiver, stop_sender) = UnixStream::pair()?;
@@ -60,25 +50,13 @@ pub fn serve(paths: Paths, settings: Settings) -> Result<()> {
                 );
             }
             Ok((stream, _)) => {
-                let store = Arc::clone(&store);
-                let database_file = Arc::clone(&database_file);
-                let write_lock = Arc::clone(&write_lock);
-                let settings = Arc::clone(&settings);
-                let commands = Arc::clone(&commands);
+                let service = Arc::clone(&service);
                 let executable = executable.clone();
                 let stop = Arc::clone(&stop_sender);
                 let worker = thread::Builder::new()
                     .name("zsuggestion-client".to_owned())
                     .spawn(move || {
-                        let handled = handle_connection(
-                            stream,
-                            &store,
-                            &database_file,
-                            &write_lock,
-                            &settings,
-                            &commands,
-                        )
-                        .unwrap_or_else(|error| {
+                        let handled = handle_connection(stream, &service).unwrap_or_else(|error| {
                             eprintln!("zsuggestion: request failed: {error:#}");
                             Handled::Failed
                         });
@@ -216,14 +194,7 @@ fn acquire_daemon_lock(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn handle_connection(
-    mut stream: UnixStream,
-    store: &Arc<Mutex<Store>>,
-    database_file: &Path,
-    write_lock: &Mutex<()>,
-    settings: &Settings,
-    commands: &CommandCatalog,
-) -> Result<Handled> {
+fn handle_connection(mut stream: UnixStream, service: &Service) -> Result<Handled> {
     // BSD and macOS hand accepted sockets the listener's O_NONBLOCK, which
     // would make the timed reads below fail immediately with WouldBlock.
     stream.set_nonblocking(false)?;
@@ -245,14 +216,7 @@ fn handle_connection(
     }
 
     let response = match serde_json::from_str::<RequestEnvelope>(&payload) {
-        Ok(envelope) if envelope.version == PROTOCOL_VERSION => dispatch(
-            envelope.request,
-            store,
-            database_file,
-            write_lock,
-            settings,
-            commands,
-        ),
+        Ok(envelope) if envelope.version == PROTOCOL_VERSION => service.respond(envelope.request),
         Ok(envelope) => Response::Error {
             message: format!(
                 "unsupported protocol version {}; expected {PROTOCOL_VERSION}",
@@ -274,113 +238,6 @@ fn handle_connection(
         eprintln!("zsuggestion: failed to respond: {error:#}");
     }
     Ok(handled)
-}
-
-fn dispatch(
-    request: Request,
-    store: &Arc<Mutex<Store>>,
-    database_file: &Path,
-    write_lock: &Mutex<()>,
-    settings: &Settings,
-    commands: &CommandCatalog,
-) -> Response {
-    let result: Result<Response> = (|| match request {
-        Request::Ping => Ok(Response::Pong {
-            version: VERSION.to_owned(),
-        }),
-        Request::Shutdown => Ok(Response::ShuttingDown),
-        Request::Record {
-            command,
-            cwd,
-            exit_code,
-            observed_at_ms,
-            session_id,
-        } => {
-            if cwd.len() > MAX_PATH_BYTES {
-                bail!("working directory is too long");
-            }
-            if session_id.len() > MAX_SESSION_ID_BYTES {
-                bail!("session ID is too long");
-            }
-            if observed_at_ms.abs_diff(now_ms()) > 5 * 60 * 1_000 {
-                bail!("command timestamp is outside the allowed five-minute window");
-            }
-            let _write_guard = write_lock.lock().expect("write lock poisoned");
-            store.lock().expect("store lock poisoned").record(
-                &command,
-                &cwd,
-                exit_code,
-                observed_at_ms,
-                &session_id,
-                settings.history.ignore_leading_space,
-            )?;
-            Ok(Response::Recorded)
-        }
-        Request::Complete {
-            buffer,
-            cursor_byte,
-            cwd,
-            limit,
-            aliases,
-        } => {
-            if cwd.len() > MAX_PATH_BYTES {
-                bail!("working directory is too long");
-            }
-            commands.refresh();
-            let completion = {
-                let store = store.lock().expect("store lock poisoned");
-                domain::complete(
-                    &store,
-                    commands,
-                    &buffer,
-                    cursor_byte,
-                    &cwd,
-                    limit,
-                    &aliases,
-                    settings,
-                )?
-            };
-            Ok(Response::Completion(completion))
-        }
-        Request::Fuzzy {
-            query,
-            cwd,
-            limit,
-            scope,
-        } => {
-            if cwd.len() > MAX_PATH_BYTES {
-                bail!("working directory is too long");
-            }
-            commands.refresh();
-            let completion = domain::fuzzy(
-                &store.lock().expect("store lock poisoned"),
-                commands,
-                &query,
-                &cwd,
-                limit,
-                scope,
-                settings,
-            )?;
-            Ok(Response::Completion(completion))
-        }
-        Request::ImportHistory { path } => {
-            if path.len() > MAX_PATH_BYTES {
-                bail!("history path is too long");
-            }
-            let _write_guard = write_lock.lock().expect("write lock poisoned");
-            let mut import_store = Store::open(database_file)?;
-            let result = import_store
-                .import_zsh_history(Path::new(&path), settings.history.ignore_leading_space)?;
-            Ok(Response::Imported {
-                imported: result.imported,
-                skipped: result.skipped,
-            })
-        }
-    })();
-
-    result.unwrap_or_else(|error| Response::Error {
-        message: format!("{error:#}"),
-    })
 }
 
 fn write_response(stream: &mut UnixStream, response: &Response) -> Result<()> {

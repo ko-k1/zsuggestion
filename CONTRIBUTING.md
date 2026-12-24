@@ -31,7 +31,7 @@ The CI workflow runs these commands on Linux and macOS:
 ```sh
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
-zsh -n -f src/shell/zsuggestion.zsh
+printf '%s\n' src/shell/zsh/*.zsh | xargs -n1 zsh -n -f
 cargo test --all-targets --all-features --locked
 cargo test --doc --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked

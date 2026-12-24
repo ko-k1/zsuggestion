@@ -1,4 +1,9 @@
-//! Shared command/path classification for the filesystem and history tiers.
+//! Which commands take paths, and where those paths are: shared by the
+//! filesystem and history tiers.
+
+use std::path::{Path, PathBuf};
+
+use super::super::words::has_unquoted_syntax;
 
 /// Commands whose positional arguments are paths.
 pub(crate) const PATH_COMMANDS: &[&str] = &[
@@ -44,41 +49,6 @@ pub(crate) fn classification_command(buffer: &str) -> Option<&str> {
     Some(word)
 }
 
-/// Returns whether `command` contains unquoted shell syntax the path
-/// classifier does not model. Such commands are accepted conservatively
-/// instead of being judged by their first word.
-pub(crate) fn has_unquoted_syntax(command: &str) -> bool {
-    let mut quote = None;
-    let mut escaped = false;
-    for character in command.chars() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if character == '\\' {
-            escaped = true;
-            continue;
-        }
-        match quote {
-            Some(quoting) => {
-                if character == quoting {
-                    quote = None;
-                }
-            }
-            None => {
-                if character == '\'' || character == '"' {
-                    quote = Some(character);
-                } else if (character.is_control() && character != '\t')
-                    || ";&|<>(){}#".contains(character)
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
 pub(crate) fn is_path_command(command: &str) -> bool {
     PATH_COMMANDS.contains(&command)
         || SCRIPT_COMMANDS.contains(&command)
@@ -116,6 +86,46 @@ pub(crate) fn takes_no_paths(command: &str) -> bool {
     NO_PATH_COMMANDS.contains(&command)
 }
 
+/// Returns whether `token` is spelled as a path rather than as a plain name.
+pub(crate) fn explicit_path_token(token: &str) -> bool {
+    ["./", "../", "/", "~/"]
+        .iter()
+        .any(|prefix| token.starts_with(prefix))
+}
+
+/// Resolves the directory part of a path, up to and including its last slash.
+pub(crate) fn resolve_directory(directory_text: &str, cwd: &str) -> PathBuf {
+    if directory_text == "~/" {
+        return std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(cwd));
+    }
+    if let Some(relative) = directory_text.strip_prefix("~/") {
+        return std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(cwd))
+            .join(relative);
+    }
+    let directory = Path::new(directory_text);
+    if directory.is_absolute() {
+        directory.to_owned()
+    } else {
+        Path::new(cwd).join(directory)
+    }
+}
+
+pub(crate) fn resolve_path(word: &str, cwd: &str) -> PathBuf {
+    let trimmed = word.trim_end_matches('/');
+    let trimmed = if trimmed.is_empty() { "/" } else { trimmed };
+    if trimmed == "~" {
+        return resolve_directory("~/", cwd);
+    }
+    match trimmed.rfind('/') {
+        Some(slash) => resolve_directory(&trimmed[..=slash], cwd).join(&trimmed[slash + 1..]),
+        None => Path::new(cwd).join(trimmed),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,11 +143,10 @@ mod tests {
     }
 
     #[test]
-    fn ignores_syntax_inside_quotes_and_after_escapes() {
-        assert!(!has_unquoted_syntax("cat 'a;b' \"c|d\""));
-        assert!(!has_unquoted_syntax("cat file\\;name"));
-        assert!(has_unquoted_syntax("cat file # reviewed"));
-        assert!(has_unquoted_syntax("cd .. && ls"));
-        assert!(has_unquoted_syntax("cd foo\nbar"));
+    fn resolves_home_directory_with_a_trailing_slash() {
+        let directory = tempfile::tempdir().unwrap();
+        let cwd = directory.path().to_str().unwrap();
+        assert_eq!(resolve_path("~/", cwd), resolve_directory("~/", cwd));
+        assert_eq!(resolve_path("~", cwd), resolve_directory("~/", cwd));
     }
 }

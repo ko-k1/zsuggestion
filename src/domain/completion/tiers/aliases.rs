@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 
 use crate::domain::completion::tiers::history::sanitize_display;
 use crate::domain::valid_command_prefix;
-use crate::transport::protocol::{Alias, Candidate, CandidateKind, CandidateSource};
+use crate::domain::{Alias, Candidate};
 
 const MAX_ALIASES: usize = 64;
 
@@ -41,19 +41,7 @@ pub(crate) fn alias_candidates(prefix: &str, aliases: &[Alias]) -> Vec<Candidate
     matches.dedup_by(|left, right| left.name == right.name);
     matches
         .into_iter()
-        .map(|alias| {
-            let suffix = &alias.name[prefix.len()..];
-            let insertion = if suffix.is_empty() { " " } else { suffix };
-            Candidate {
-                display: alias.name.clone(),
-                description: alias_description(&alias.value),
-                description_pending: false,
-                kind: CandidateKind::Command,
-                insert_text: insertion.to_owned(),
-                accept_text: insertion.to_owned(),
-                source: CandidateSource::Command,
-            }
-        })
+        .map(|alias| Candidate::command(&alias.name, prefix, alias_description(&alias.value)))
         .collect()
 }
 
@@ -98,7 +86,7 @@ mod tests {
     use super::*;
     use crate::catalog::{CommandCatalog, CommandEntry, OptionMatch, SubcommandMatch};
     use crate::config::Settings;
-    use crate::domain::complete;
+    use crate::domain::{CandidateKind, CompletionQuery, complete};
     use crate::persistence::Store;
 
     fn alias(name: &str, value: &str) -> Alias {
@@ -126,11 +114,10 @@ mod tests {
         let completion = complete(
             &store,
             &commands,
-            "g",
-            1,
-            "/repo",
-            None,
-            &aliases,
+            CompletionQuery {
+                aliases: &aliases,
+                ..CompletionQuery::at_end("g", "/repo")
+            },
             &Settings::default(),
         )
         .unwrap();
@@ -154,11 +141,10 @@ mod tests {
         let completion = complete(
             &store,
             &commands,
-            "ll",
-            2,
-            "/repo",
-            None,
-            &[alias("ll", "ls -la\nrm -rf /")],
+            CompletionQuery {
+                aliases: &[alias("ll", "ls -la\nrm -rf /")],
+                ..CompletionQuery::at_end("ll", "/repo")
+            },
             &Settings::default(),
         )
         .unwrap();
@@ -212,11 +198,10 @@ mod tests {
         let completion = complete(
             &store,
             &commands,
-            "t bu",
-            4,
-            "/repo",
-            None,
-            &aliases,
+            CompletionQuery {
+                aliases: &aliases,
+                ..CompletionQuery::at_end("t bu", "/repo")
+            },
             &Settings::default(),
         )
         .unwrap();
@@ -227,11 +212,10 @@ mod tests {
         let completion = complete(
             &store,
             &commands,
-            "tq --verb",
-            9,
-            "/repo",
-            None,
-            &aliases,
+            CompletionQuery {
+                aliases: &aliases,
+                ..CompletionQuery::at_end("tq --verb", "/repo")
+            },
             &Settings::default(),
         )
         .unwrap();
@@ -242,11 +226,7 @@ mod tests {
         let completion = complete(
             &store,
             &commands,
-            "t bu",
-            4,
-            "/repo",
-            None,
-            &[],
+            CompletionQuery::at_end("t bu", "/repo"),
             &Settings::default(),
         )
         .unwrap();
@@ -264,11 +244,10 @@ mod tests {
             complete(
                 &store,
                 &commands,
-                "a",
-                1,
-                "/",
-                None,
-                &many,
+                CompletionQuery {
+                    aliases: &many,
+                    ..CompletionQuery::at_end("a", "/")
+                },
                 &Settings::default()
             )
             .is_err()
@@ -278,11 +257,10 @@ mod tests {
             complete(
                 &store,
                 &commands,
-                "a",
-                1,
-                "/",
-                None,
-                &large,
+                CompletionQuery {
+                    aliases: &large,
+                    ..CompletionQuery::at_end("a", "/")
+                },
                 &Settings::default()
             )
             .is_err()

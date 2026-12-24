@@ -14,7 +14,7 @@ use std::io::Write;
 use anyhow::Result;
 use clap::ValueEnum;
 
-use crate::transport::protocol::CompletionResponse;
+use crate::domain::CompletionResponse;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum OutputFormat {
@@ -83,7 +83,7 @@ fn bool_str(value: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::protocol::{Candidate, CandidateKind, CandidateSource};
+    use crate::domain::{Candidate, CandidateKind, CandidateSource};
 
     fn response() -> CompletionResponse {
         CompletionResponse {

@@ -1,3 +1,5 @@
+//! Sends requests to the daemon, and starts or replaces it when needed.
+
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -8,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
+use super::protocol::{PROTOCOL_VERSION, Request, RequestEnvelope, Response};
 use crate::config::Paths;
-use crate::transport::protocol::{PROTOCOL_VERSION, Request, RequestEnvelope, Response};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Time a previous daemon may take to finish its requests and exit.
